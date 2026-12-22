@@ -21,6 +21,7 @@ lerna-debug.log*
 *.local
 
 # Python
+__pycache__/
 backend/venv/
 backend/__pycache__/
 backend/app/__pycache__/
@@ -36,6 +37,8 @@ backend/.oauth_cache/
 
 # Runtime data
 backend/email_agent.db
+backend/*.db
+backend/.model_cache/
 
 # Frontend
 frontend/node_modules/

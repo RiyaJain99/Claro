@@ -1,6 +1,6 @@
 import { Search, RefreshCw, Bell, Sun, Moon, User } from 'lucide-react'
 
-type View = 'inbox' | 'priority' | 'analytics' | 'drafts'
+type View = 'inbox' | 'priority' | 'analytics' | 'drafts' | 'ask' | 'quality' | 'reply'
 
 type Props = {
     search: string

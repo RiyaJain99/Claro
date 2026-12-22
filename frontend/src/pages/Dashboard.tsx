@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Sparkles, ChevronDown, Check, X, Flame, Send, FileText, Loader2, Inbox } from 'lucide-react'
 import { api } from '../api/client'
-import type { Email } from '../types'
+import type { DraftResponse, Email, RagSource } from '../types'
 import Sidebar from '../components/Sidebar'
 import TopBar from '../components/TopBar'
 import EmailItem from '../components/EmailItem'
@@ -9,6 +9,11 @@ import ComposeModal from '../components/ComposeModal'
 import SendConfirmModal from '../components/SendConfirmModal'
 import AnalyticsView from '../components/AnalyticsView'
 import DraftsView from '../components/DraftsView'
+import AskInboxView from '../components/rag/AskInboxView'
+import QualityView from '../components/rag/QualityView'
+import ReplyDraftView from '../components/rag/ReplyDraftView'
+import AttachmentAsk from '../components/rag/AttachmentAsk'
+import DraftSources from '../components/rag/DraftSources'
 
 /**
  * Extracts a clean email address from a "Display Name <email@x.com>" string.
@@ -34,7 +39,7 @@ const TONE_INSTRUCTIONS: Record<string, string> = {
     brief: 'Write a very brief reply under 60 words. Be direct and polite. Never invent facts.',
 }
 
-type View = 'inbox' | 'priority' | 'analytics' | 'drafts'
+type View = 'inbox' | 'priority' | 'analytics' | 'drafts' | 'ask' | 'quality' | 'reply'
 
 type DashboardProps = {
     onLogout?: () => void
@@ -57,6 +62,10 @@ export default function Dashboard({ onLogout }: DashboardProps) {
     const [draft, setDraft] = useState('')
     const [drafting, setDrafting] = useState(false)
     const [autoDrafts, setAutoDrafts] = useState<Record<string, string>>({})
+    // Which of the user's emails each draft reused, and details it had to make up (RAG).
+    const [draftMeta, setDraftMeta] = useState<Record<string, { sources: RagSource[]; unsourced: string[] }>>({})
+    // The email whose reply is open on the full-page Reply Draft view (n forces a fresh draft each time).
+    const [replyTarget, setReplyTarget] = useState<{ email: Email; instructions: string; n: number } | null>(null)
     const [autoDraftingIds, setAutoDraftingIds] = useState<Set<string>>(new Set())
     const [view, setView] = useState<View>('inbox')
     const [search, setSearch] = useState('')
@@ -285,8 +294,9 @@ export default function Dashboard({ onLogout }: DashboardProps) {
         try {
             const result = await api.generateDraft(
                 email.id, email.subject, email.sender, email.body, TONE_INSTRUCTIONS.formal
-            ) as any
+            ) as DraftResponse
             setAutoDrafts(prev => ({ ...prev, [email.id]: result.reply_draft }))
+            setDraftMeta(prev => ({ ...prev, [email.id]: { sources: result.sources ?? [], unsourced: result.unsourced ?? [] } }))
 
             if (autoSendEnabledRef.current) {
                 await sendEmailNow(email, result.reply_draft)
@@ -393,7 +403,8 @@ export default function Dashboard({ onLogout }: DashboardProps) {
         try {
             const result = await api.generateDraft(
                 email.id, email.subject, email.sender, email.body, TONE_INSTRUCTIONS[replyTone]
-            ) as any
+            ) as DraftResponse
+            setDraftMeta(prev => ({ ...prev, [email.id]: { sources: result.sources ?? [], unsourced: result.unsourced ?? [] } }))
             // Only touch the open detail panel's textarea if this draft
             // belongs to the currently selected email - this function is
             // also called from the Drafts & Review grid for emails that
@@ -461,6 +472,57 @@ export default function Dashboard({ onLogout }: DashboardProps) {
         } finally {
             setSavingDraft(false)
         }
+    }
+
+    // Emails cited by Ask Inbox or the quality page may be older than the
+    // loaded inbox list; those are fetched by id and added to it.
+    const findEmail = async (emailId: string): Promise<Email | null> => {
+        const loaded = emails.find(e => e.id === emailId)
+        if (loaded) return loaded
+        try {
+            const email = await api.getEmail(emailId)
+            setEmails(prev => (prev.some(e => e.id === emailId) ? prev : [email, ...prev]))
+            return email
+        } catch (e) {
+            console.error('Could not open email', emailId, e)
+            return null
+        }
+    }
+
+    const openEmailById = async (emailId: string) => {
+        const email = await findEmail(emailId)
+        if (!email) return
+        setView('inbox')
+        selectEmail(email)
+    }
+
+    // REPLY DRAFT PAGE - drafting happens on its own page, where the user can
+    // see which email each fact came from before taking the draft back to
+    // the email ("Use this draft") to edit and send.
+    const openReplyDraft = (email: Email) => {
+        if (selected?.id !== email.id) selectEmail(email)
+        setReplyTarget(prev => ({ email, instructions: TONE_INSTRUCTIONS[replyTone], n: (prev?.n ?? 0) + 1 }))
+        setView('reply')
+    }
+
+    const openReplyDraftById = async (emailId: string) => {
+        const email = await findEmail(emailId)
+        if (email) openReplyDraft(email)
+    }
+
+    const useReplyDraft = (email: Email, result: DraftResponse) => {
+        setDraftMeta(prev => ({ ...prev, [email.id]: { sources: result.sources ?? [], unsourced: result.unsourced ?? [] } }))
+        setAutoDrafts(prev => ({ ...prev, [email.id]: result.reply_draft }))
+        setSelected(emails.find(e => e.id === email.id) ?? email)
+        setDraft(result.reply_draft)
+        setDraftSaved(false)
+        setSendError('')
+        setView('inbox')
+    }
+
+    const closeReplyDraft = (email: Email) => {
+        setView('inbox')
+        if (selected?.id !== email.id) selectEmail(email)
     }
 
     // Jump into the detail view to review/edit a draft from the Drafts grid.
@@ -563,7 +625,19 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                     theme={theme}
                 />
 
-                {view === 'analytics' ? (
+                {view === 'reply' && replyTarget ? (
+                    <ReplyDraftView
+                        key={`${replyTarget.email.id}-${replyTarget.n}`}
+                        email={replyTarget.email}
+                        instructions={replyTarget.instructions}
+                        onUseDraft={useReplyDraft}
+                        onBack={() => closeReplyDraft(replyTarget.email)}
+                    />
+                ) : view === 'ask' ? (
+                    <AskInboxView onOpenEmail={openEmailById} onDraftReply={openReplyDraftById} />
+                ) : view === 'quality' ? (
+                    <QualityView onOpenEmail={openEmailById} />
+                ) : view === 'analytics' ? (
                     <AnalyticsView
                         totalEmails={emails.length}
                         classifiedCount={classified.length}
@@ -709,6 +783,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                                             className="font-body-lg text-body-lg leading-relaxed text-on-surface-variant"
                                             dangerouslySetInnerHTML={{ __html: selected.body || selected.snippet }}
                                         />
+                                        <AttachmentAsk key={selected.id} emailId={selected.id} />
                                     </div>
                                 </section>
 
@@ -829,7 +904,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                                                         ))}
                                                     </div>
                                                     <button
-                                                        onClick={() => generateDraft(selected)}
+                                                        onClick={() => openReplyDraft(selected)}
                                                         className="w-full py-2.5 font-label-md text-label-md rounded-lg bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center justify-center gap-2 font-semibold"
                                                     >
                                                         <Sparkles size={14} />
@@ -848,52 +923,61 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                                             {drafting && (
                                                 <div className="h-24 rounded-xl skeleton-shimmer" />
                                             )}
+                                        </div>
+                                    )}
 
-                                            {draft && (
-                                                <div className="flex flex-col gap-2">
-                                                    <textarea
-                                                        value={draft}
-                                                        onChange={e => setDraft(e.target.value)}
-                                                        className="w-full h-36 border border-outline-variant rounded-lg bg-surface p-3 font-body-md text-body-md text-on-surface resize-none focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-                                                    />
+                                    {/* Reply editor: shown whenever there's a draft, even before the email is classified. */}
+                                    {draft && (
+                                        <div className="flex flex-col gap-2">
+                                            <textarea
+                                                value={draft}
+                                                onChange={e => setDraft(e.target.value)}
+                                                className="w-full h-36 border border-outline-variant rounded-lg bg-surface p-3 font-body-md text-body-md text-on-surface resize-none focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                                            />
 
-                                                    {sentEmailIds.has(selected.id) ? (
-                                                        <div className="flex items-center gap-1.5 font-label-sm text-label-sm text-primary py-1">
-                                                            <Check size={12} />
-                                                            Reply sent
-                                                        </div>
-                                                    ) : (
-                                                        <div className="flex gap-2">
-                                                            <button
-                                                                onClick={() => setConfirmSendOpen(true)}
-                                                                className="flex-1 py-2 font-label-sm text-label-sm rounded-lg bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center justify-center gap-1.5 font-semibold"
-                                                            >
-                                                                <Send size={13} />
-                                                                Approve & Send
-                                                            </button>
-                                                            <button
-                                                                onClick={saveAsDraft}
-                                                                disabled={savingDraft}
-                                                                className="flex-1 py-2 font-label-sm text-label-sm rounded-lg border border-outline-variant text-secondary hover:bg-surface-container transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
-                                                            >
-                                                                {savingDraft ? <Loader2 size={13} className="animate-spin" /> : <FileText size={13} />}
-                                                                {draftSaved ? 'Saved!' : 'Save Draft'}
-                                                            </button>
-                                                        </div>
-                                                    )}
+                                            {draftMeta[selected.id] && (
+                                                <DraftSources
+                                                    draft={draft}
+                                                    sources={draftMeta[selected.id].sources}
+                                                    unsourced={draftMeta[selected.id].unsourced}
+                                                />
+                                            )}
 
-                                                    {sendError && (
-                                                        <p className="font-label-sm text-label-sm text-error">{sendError}</p>
-                                                    )}
-
+                                            {sentEmailIds.has(selected.id) ? (
+                                                <div className="flex items-center gap-1.5 font-label-sm text-label-sm text-primary py-1">
+                                                    <Check size={12} />
+                                                    Reply sent
+                                                </div>
+                                            ) : (
+                                                <div className="flex gap-2">
                                                     <button
-                                                        onClick={() => generateDraft(selected)}
-                                                        className="font-label-sm text-label-sm hover:opacity-80 transition-opacity self-start text-secondary"
+                                                        onClick={() => setConfirmSendOpen(true)}
+                                                        className="flex-1 py-2 font-label-sm text-label-sm rounded-lg bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center justify-center gap-1.5 font-semibold"
                                                     >
-                                                        Regenerate
+                                                        <Send size={13} />
+                                                        Approve & Send
+                                                    </button>
+                                                    <button
+                                                        onClick={saveAsDraft}
+                                                        disabled={savingDraft}
+                                                        className="flex-1 py-2 font-label-sm text-label-sm rounded-lg border border-outline-variant text-secondary hover:bg-surface-container transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
+                                                    >
+                                                        {savingDraft ? <Loader2 size={13} className="animate-spin" /> : <FileText size={13} />}
+                                                        {draftSaved ? 'Saved!' : 'Save Draft'}
                                                     </button>
                                                 </div>
                                             )}
+
+                                            {sendError && (
+                                                <p className="font-label-sm text-label-sm text-error">{sendError}</p>
+                                            )}
+
+                                            <button
+                                                onClick={() => openReplyDraft(selected)}
+                                                className="font-label-sm text-label-sm hover:opacity-80 transition-opacity self-start text-secondary"
+                                            >
+                                                Regenerate
+                                            </button>
                                         </div>
                                     )}
                                 </aside>

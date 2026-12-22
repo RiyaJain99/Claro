@@ -1,7 +1,7 @@
-import { Inbox, BarChart2, FileEdit, LogOut, Sparkles, PenSquare, Zap } from 'lucide-react'
+import { Inbox, BarChart2, FileEdit, LogOut, Sparkles, PenSquare, Zap, Search, Gauge } from 'lucide-react'
 import ClaroLogo from './ClaroLogo'
 
-type View = 'inbox' | 'priority' | 'analytics' | 'drafts'
+type View = 'inbox' | 'priority' | 'analytics' | 'drafts' | 'ask' | 'quality' | 'reply'
 
 type Props = {
     view: View
@@ -16,7 +16,9 @@ type Props = {
 
 const NAV_ITEMS: { key: View; label: string; icon: typeof Inbox }[] = [
     { key: 'inbox', label: 'Inbox', icon: Inbox },
+    { key: 'ask', label: 'Ask Inbox', icon: Search },
     { key: 'analytics', label: 'Analytics', icon: BarChart2 },
+    { key: 'quality', label: 'Retrieval Quality', icon: Gauge },
     { key: 'drafts', label: 'Drafts', icon: FileEdit },
 ]
 
@@ -44,7 +46,7 @@ export default function Sidebar({ view, setView, onCompose, onLogout, draftsCoun
 
             <nav className="flex-1 overflow-y-auto px-stack-sm space-y-1">
                 {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
-                    const active = view === key || (key === 'inbox' && view === 'priority')
+                    const active = view === key || (key === 'inbox' && (view === 'priority' || view === 'reply'))
                     const badge = key === 'drafts' ? draftsCount : 0
                     return (
                         <button
@@ -61,6 +63,11 @@ export default function Sidebar({ view, setView, onCompose, onLogout, draftsCoun
                             {badge > 0 && (
                                 <span className="ml-auto bg-primary text-on-primary text-[10px] px-1.5 py-0.5 rounded-full font-bold">
                                     {badge}
+                                </span>
+                            )}
+                            {key === 'ask' && (
+                                <span className="ml-auto bg-primary/10 text-primary text-[10px] px-1.5 py-0.5 rounded-full font-bold">
+                                    NEW
                                 </span>
                             )}
                         </button>

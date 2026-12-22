@@ -199,6 +199,101 @@ def get_latest_emails(max_results: int = 15) -> List[Dict[str, Any]]:
         print(f"[GmailService] Demo/Fallback mode active: {e}")
         return MOCK_EMAILS[:max_results]
 
+# ─── Extra fetching for the search index (RAG) ────────────────────────────────
+
+MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024   # skip PDFs larger than 5 MB
+MAX_ATTACHMENTS_PER_EMAIL = 3
+
+
+def is_demo_mode() -> bool:
+    """True when the app runs on the built-in demo mailbox instead of Gmail."""
+    return get_gmail_creds() is None
+
+
+def _header_map(msg_detail: Dict[str, Any]) -> Dict[str, str]:
+    headers = msg_detail.get('payload', {}).get('headers', [])
+    return {h.get('name', '').lower(): h.get('value', '') for h in headers}
+
+
+def _iter_parts(payload: Dict[str, Any]):
+    """Yield every MIME part of a message, depth first."""
+    yield payload
+    for part in payload.get('parts', []) or []:
+        yield from _iter_parts(part)
+
+
+def _pdf_attachments(service, msg_id: str, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Download PDF attachments of one message and extract their text page by page."""
+    from app.rag.pdf_text import extract_pdf_pages  # local import keeps Gmail code light
+
+    found = []
+    for part in _iter_parts(payload):
+        filename = part.get('filename') or ''
+        body = part.get('body', {}) or {}
+        is_pdf = part.get('mimeType') == 'application/pdf' or filename.lower().endswith('.pdf')
+        if not (filename and is_pdf and body.get('attachmentId')):
+            continue
+        if body.get('size', 0) > MAX_ATTACHMENT_BYTES:
+            continue
+        try:
+            att = service.users().messages().attachments().get(
+                userId='me', messageId=msg_id, id=body['attachmentId']
+            ).execute()
+            pdf_bytes = base64.urlsafe_b64decode(att.get('data', ''))
+            pages = extract_pdf_pages(pdf_bytes)
+            if any(p.strip() for p in pages):
+                found.append({"filename": filename, "pages": pages,
+                              "size_bytes": body.get('size') or len(pdf_bytes)})
+        except Exception as e:
+            print(f"[GmailService] Could not read attachment {filename}: {e}")
+        if len(found) >= MAX_ATTACHMENTS_PER_EMAIL:
+            break
+    return found
+
+
+def fetch_messages_for_index(query: str, max_results: int = 100) -> List[Dict[str, Any]]:
+    """
+    Fetch messages matching a Gmail search query, with PDF attachment text.
+
+    Used by "Sync for search" to index more mail than the inbox list shows,
+    e.g. query='label:INBOX' or query='label:SENT'.
+    """
+    service = get_gmail_service()
+    messages: List[Dict[str, Any]] = []
+    page_token = None
+    while len(messages) < max_results:
+        resp = service.users().messages().list(
+            userId='me', q=query, maxResults=min(100, max_results - len(messages)),
+            pageToken=page_token,
+        ).execute()
+        messages.extend(resp.get('messages', []))
+        page_token = resp.get('nextPageToken')
+        if not page_token:
+            break
+
+    parsed = []
+    for msg in messages[:max_results]:
+        try:
+            detail = service.users().messages().get(userId='me', id=msg['id'], format='full').execute()
+            headers = _header_map(detail)
+            payload = detail.get('payload', {})
+            snippet = detail.get('snippet', '')
+            parsed.append({
+                "id": msg['id'],
+                "threadId": msg.get('threadId', ''),
+                "subject": headers.get('subject', 'No Subject'),
+                "sender": headers.get('from', 'Unknown Sender'),
+                "recipient": headers.get('to', ''),
+                "date": headers.get('date', ''),
+                "snippet": snippet,
+                "body": parse_email_body(payload) or snippet,
+                "attachments": _pdf_attachments(service, msg['id'], payload),
+            })
+        except Exception as e:
+            print(f"[GmailService] Error fetching message {msg.get('id')}: {e}")
+    return parsed
+
+
 def create_gmail_draft(to_email: str, subject: str, body_text: str, thread_id: Optional[str] = None) -> Dict[str, Any]:
     """Create a draft reply in the user's Gmail account or return mock draft in demo mode."""
     try:

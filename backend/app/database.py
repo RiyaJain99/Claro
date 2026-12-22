@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import create_engine, Column, String, Text, DateTime, Float, Boolean
+from sqlalchemy import create_engine, Column, String, Text, DateTime, Float, Boolean, Integer, LargeBinary
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 import os
 
@@ -69,8 +69,84 @@ class DraftRecord(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow)
 
+# ─── RAG (Retrieval-Augmented Generation) tables ──────────────────────────────
+# Kept in their own tables so an existing email_agent.db keeps working:
+# create_all() adds new tables but never alters existing ones.
+
+class SentEmailRecord(Base):
+    """Emails the user sent. Indexed so reply drafts can reuse real facts and tone."""
+    __tablename__ = "sent_emails"
+    id = Column(String, primary_key=True)
+    thread_id = Column(String, index=True)
+    subject = Column(Text, default="")
+    recipient = Column(Text, default="")
+    date_str = Column(String, default="")
+    body = Column(Text, default="")
+    fetched_at = Column(DateTime, default=datetime.utcnow)
+
+
+class EmailAttachment(Base):
+    """Text extracted from a PDF attachment, one JSON list of page texts per file."""
+    __tablename__ = "email_attachments"
+    id = Column(String, primary_key=True)          # f"{email_id}:{filename}"
+    email_id = Column(String, index=True)
+    filename = Column(Text, default="")
+    mime_type = Column(String, default="application/pdf")
+    page_count = Column(Integer, default=0)
+    size_bytes = Column(Integer, default=0)
+    pages_json = Column(Text, default="[]")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class RagChunk(Base):
+    """
+    One searchable piece of an email, a sent email or an attachment page.
+
+    The embedding is stored as raw float32 bytes next to the text, so the
+    whole index lives in the same SQLite file as the rest of the app - no
+    separate vector database to run or pay for.
+    """
+    __tablename__ = "rag_chunks"
+    id = Column(String, primary_key=True)
+    email_id = Column(String, index=True)
+    source_type = Column(String, default="email")   # email | sent | attachment
+    attachment_name = Column(Text, default="")
+    page = Column(Integer, default=0)
+    text = Column(Text, default="")
+    embedding = Column(LargeBinary)
+    embedding_model = Column(String, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class RagEvalRun(Base):
+    """Results of one run of the retrieval test set, shown on the quality page."""
+    __tablename__ = "rag_eval_runs"
+    id = Column(String, primary_key=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    results_json = Column(Text, default="{}")
+
+
+# Columns added after a table first shipped. create_all() never alters an
+# existing table, so older local databases get them here.
+_ADDED_COLUMNS = {"email_attachments": {"size_bytes": "INTEGER DEFAULT 0"}}
+
+
+def _add_missing_columns():
+    from sqlalchemy import inspect, text
+    inspector = inspect(engine)
+    with engine.begin() as conn:
+        for table, columns in _ADDED_COLUMNS.items():
+            if not inspector.has_table(table):
+                continue
+            existing = {c["name"] for c in inspector.get_columns(table)}
+            for name, ddl in columns.items():
+                if name not in existing:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+
+
 def create_tables():
     Base.metadata.create_all(bind=engine)
+    _add_missing_columns()
 
 def get_db():
     db = SessionLocal()

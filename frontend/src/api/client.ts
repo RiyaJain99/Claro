@@ -30,6 +30,7 @@ export const api = {
             body: JSON.stringify({ email_id: id, subject, sender, body, instructions }),
         }),
     getDrafts: (id: string) => req(`/emails/drafts/${id}`),
+    getEmail: (id: string) => req<import('../types').Email>(`/emails/item/${encodeURIComponent(id)}`),
     getAnalytics: () => req<import('../types').Analytics>('/emails/analytics'),
     createGmailDraft: (toEmail: string, subject: string, bodyText: string, threadId?: string) =>
         req<{ status: string; draft_id: string }>('/emails/create-draft', {
@@ -65,4 +66,19 @@ export const api = {
             }),
         }),
     getFeedbackStats: () => req<{ total_corrections: number }>('/emails/feedback/stats'),
+
+    // RAG: search and answers over the mailbox
+    ragStatus: () => req<import('../types').RagStatus>('/rag/status'),
+    ragSync: (maxInbox = 100, maxSent = 50) =>
+        req<{ mode: string; inbox_emails: number; sent_emails: number; attachments: number; chunks: number }>(
+            `/rag/sync?max_inbox=${maxInbox}&max_sent=${maxSent}`, { method: 'POST' }),
+    ask: (question: string, emailId?: string) =>
+        req<import('../types').AskResponse>('/rag/ask', {
+            method: 'POST',
+            body: JSON.stringify({ question, email_id: emailId }),
+        }),
+    getAttachments: (emailId: string) => req<import('../types').AttachmentInfo[]>(`/rag/attachments/${encodeURIComponent(emailId)}`),
+    runEval: (withAnswers = true) =>
+        req<import('../types').EvalResults>(`/rag/eval/run?with_answers=${withAnswers}`, { method: 'POST' }),
+    latestEval: () => req<Partial<import('../types').EvalResults>>('/rag/eval/latest'),
 };

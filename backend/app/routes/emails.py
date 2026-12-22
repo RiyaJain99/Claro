@@ -161,6 +161,19 @@ def list_emails(
 
     db.commit()
 
+    # Keep the search index in step with the inbox (only new emails are embedded).
+    # In demo mode, also load the demo sent mail and PDFs the first time, so
+    # Ask Inbox and attachment questions work without a manual sync.
+    try:
+        from app.database import SentEmailRecord
+        from app.gmail_service import is_demo_mode
+        from app.rag.index import index_missing, sync_mailbox
+        if is_demo_mode() and db.query(SentEmailRecord).count() == 0:
+            sync_mailbox(db, demo=True)
+        index_missing(db)
+    except Exception as e:
+        print(f"[RAG] Indexing skipped: {e}")
+
     # Fetch the freshly saved records
     saved = db.query(EmailRecord).order_by(
         EmailRecord.fetched_at.desc()
@@ -400,13 +413,38 @@ def feedback_stats(db: Session = Depends(get_db)):
 
 @router.post("/draft-reply", dependencies=[Depends(check_auth)])
 def draft_reply(payload: DraftReplyRequest, db: Session = Depends(get_db)):
-    """Generate and save an AI reply draft."""
-    reply_text = generate_reply_draft(
-        subject=payload.subject,
-        sender=payload.sender,
-        body=payload.body,
-        instructions=payload.instructions
-    )
+    """
+    Generate and save an AI reply draft.
+
+    First tries a GROUNDED draft (app/rag/drafts.py): related emails, and
+    especially the user's own sent emails, are retrieved and the model may
+    reuse their facts, returned as `sources`, with any detail it had to
+    propose itself listed in `unsourced`. Falls back to the plain draft if
+    retrieval finds nothing relevant or the call fails.
+    """
+    sources, unsourced = [], []
+    cited = ""
+    grounded = None
+    try:
+        from app.rag.drafts import generate_grounded_draft
+        grounded = generate_grounded_draft(
+            db, subject=payload.subject, sender=payload.sender, body=payload.body,
+            email_id=payload.email_id, instructions=payload.instructions,
+        )
+    except Exception as e:
+        print(f"[Drafts] Grounded draft unavailable: {e}")
+
+    if grounded:
+        reply_text = grounded["reply_draft"]
+        cited = grounded["reply_draft_cited"]
+        sources, unsourced = grounded["sources"], grounded["unsourced"]
+    else:
+        reply_text = generate_reply_draft(
+            subject=payload.subject,
+            sender=payload.sender,
+            body=payload.body,
+            instructions=payload.instructions
+        )
 
     # Save draft to DB
     if payload.email_id:
@@ -419,7 +457,8 @@ def draft_reply(payload: DraftReplyRequest, db: Session = Depends(get_db)):
         db.add(draft)
         db.commit()
 
-    return {"reply_draft": reply_text}
+    return {"reply_draft": reply_text, "reply_draft_cited": cited or reply_text,
+            "sources": sources, "unsourced": unsourced}
 
 
 @router.get("/drafts/{email_id}", dependencies=[Depends(check_auth)])
@@ -518,3 +557,11 @@ def _serialize_emails_with_classifications(
         })
 
     return result
+
+@router.get("/item/{email_id}", dependencies=[Depends(check_auth)])
+def get_email(email_id: str, db: Session = Depends(get_db)):
+    """One stored email with its classification (used to open a source cited by Ask Inbox)."""
+    email = db.query(EmailRecord).filter(EmailRecord.id == email_id).first()
+    if not email:
+        raise HTTPException(status_code=404, detail="Email not found")
+    return _serialize_emails_with_classifications([email], db)[0]

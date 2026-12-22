@@ -1,0 +1,36 @@
+# Deploys Claro to a Hugging Face Space on every push to main.
+# One-time setup (see DEPLOY.md):
+#   repo secret   HF_TOKEN  = a Hugging Face token with write access
+#   repo variable HF_SPACE  = <hf-username>/<space-name>, e.g. riyajain99/claro
+name: Deploy to Hugging Face Space
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    if: ${{ vars.HF_SPACE != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Push a clean snapshot to the Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE: ${{ vars.HF_SPACE }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # Spaces store images through Git LFS, and read their settings
+          # from the top of README.md. Both changes go only into the copy we push.
+          git checkout --orphan space-deploy
+          git rm -r --cached -q .
+          git lfs install --local
+          git lfs track "*.png" "*.jpg" "*.jpeg" "*.gif" "*.ico" "*.webp" "*.pdf"
+          printf -- '---\ntitle: Claro\nemoji: 📬\ncolorFrom: indigo\ncolorTo: blue\nsdk: docker\napp_port: 7860\npinned: false\n---\n\n' | cat - README.md > README.space && mv README.space README.md
+          git add -A
+          git commit -qm "Deploy ${GITHUB_SHA::7}"
+          git push --force "https://user:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" space-deploy:main

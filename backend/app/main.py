@@ -19,16 +19,17 @@ CORS middleware tells the browser: "yes, this frontend is allowed to talk to thi
 INTERVIEW: "What is CORS and why do you need it?"
 """
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.database import create_tables
-from app.routes import auth, health, emails
+from app.routes import auth, health, emails, rag
 
 
 @asynccontextmanager
@@ -57,6 +58,9 @@ app.add_middleware(
         "http://localhost:5174",
         "http://127.0.0.1:5174",
         "http://localhost:3000",
+        # Extra origins for a deployed frontend, comma-separated, e.g.
+        # CORS_ORIGINS=https://claro.vercel.app
+        *[o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()],
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -66,13 +70,22 @@ app.add_middleware(
 app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(emails.router)
+app.include_router(rag.router)
 
 # ─── Frontend Serving ─────────────────────────────────────────────────────────
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR.parent / "frontend"
 
-if FRONTEND_DIR.exists():
+if (FRONTEND_DIR / "dist" / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIR / "dist" / "assets")), name="assets")
+
+@app.get("/favicon.svg", include_in_schema=False)
+def favicon():
+    path = FRONTEND_DIR / "dist" / "favicon.svg"
+    if path.exists():
+        return FileResponse(str(path), media_type="image/svg+xml")
+    raise HTTPException(status_code=404)
+
 
 @app.get("/", include_in_schema=False)
 def read_root():

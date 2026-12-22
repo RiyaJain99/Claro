@@ -1,0 +1,14 @@
+.git
+.github
+**/node_modules
+frontend/dist
+**/__pycache__
+**/.pytest_cache
+backend/venv
+backend/.model_cache
+backend/.oauth_cache
+backend/.env
+backend/app/.env
+backend/token.json
+backend/credentials.json
+backend/*.db
