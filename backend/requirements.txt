@@ -10,3 +10,7 @@ pydantic>=2.0.0
 numpy>=1.26
 pypdf>=4.0
 fastembed>=0.4
+itsdangerous>=2.1          # signed session cookie
+cryptography>=42           # encrypts stored Google tokens
+psycopg[binary]>=3.1       # Postgres in production (DATABASE_URL)
+requests>=2.31

@@ -16,13 +16,14 @@ nearest-neighbour indexes that pay off at millions of vectors.
 """
 
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import List, Optional
 
 import numpy as np
 from sqlalchemy.orm import Session
 
-from app.database import RagChunk
+from app.database import RagChunk, q, uid
 from app.rag.bm25 import BM25
 from app.rag.embeddings import get_embedder, get_reranker
 from app.rag.index import ensure_current_model, index_missing, index_version
@@ -66,18 +67,27 @@ class _IndexCache:
         self.bm25: Optional[BM25] = None
 
 
-_cache = _IndexCache()
+# One in-memory index per user, least recently used dropped past MAX_CACHED_USERS.
+MAX_CACHED_USERS = 50
+_caches: "OrderedDict[int, _IndexCache]" = OrderedDict()
 _cache_lock = threading.Lock()
 
 
 def _load(db: Session) -> _IndexCache:
     with _cache_lock:
+        user_id = uid(db)
         index_missing(db)
         ensure_current_model(db)
         name = get_embedder().name
-        if _cache.version == index_version() and _cache.model == name and _cache.rows:
+        _cache = _caches.get(user_id)
+        if _cache is None:
+            _cache = _caches[user_id] = _IndexCache()
+            while len(_caches) > MAX_CACHED_USERS:
+                _caches.popitem(last=False)
+        _caches.move_to_end(user_id)
+        if _cache.version == index_version(db) and _cache.model == name and _cache.rows:
             return _cache
-        records = db.query(RagChunk).filter(RagChunk.embedding_model == name).all()
+        records = q(db, RagChunk).filter(RagChunk.embedding_model == name).all()
         rows = [
             _Row(r.id, r.email_id, r.source_type, r.attachment_name or "", r.page or 0, r.text)
             for r in records
@@ -87,7 +97,7 @@ def _load(db: Session) -> _IndexCache:
             np.stack([np.frombuffer(r.embedding, dtype=np.float32) for r in records]) if records else None
         )
         _cache.bm25 = BM25([r.text for r in rows]) if rows else None
-        _cache.version = index_version()
+        _cache.version = index_version(db)
         _cache.model = name
         return _cache
 

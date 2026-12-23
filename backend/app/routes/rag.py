@@ -18,15 +18,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.database import EmailAttachment, EmailRecord, RagChunk, SentEmailRecord, get_db
-from app.gmail_service import is_demo_mode
+from app import limits
+from app.auth import current_user
+from app.database import EmailAttachment, EmailRecord, RagChunk, SentEmailRecord, User, get_db, q
+from app.gmail_service import GmailAuthError
 from app.rag.answer import answer_question
 from app.rag.embeddings import get_embedder, get_reranker
 from app.rag.evaluation import latest_run, question_file, run_evaluation, save_run
 from app.rag.index import reindex_all, sync_mailbox
-from app.routes.emails import check_auth
 
-router = APIRouter(prefix="/rag", tags=["rag"], dependencies=[Depends(check_auth)])
+router = APIRouter(prefix="/rag", tags=["rag"], dependencies=[Depends(current_user)])
 
 
 class AskRequest(BaseModel):
@@ -35,14 +36,14 @@ class AskRequest(BaseModel):
 
 
 @router.get("/status")
-def status(db: Session = Depends(get_db)):
+def status(db: Session = Depends(get_db), user: User = Depends(current_user)):
     reranker = get_reranker()
     return {
-        "mode": "demo" if is_demo_mode() else "gmail",
-        "emails_indexed": db.query(RagChunk.email_id).filter(RagChunk.source_type == "email").distinct().count(),
-        "sent_indexed": db.query(SentEmailRecord).count(),
-        "attachments": db.query(EmailAttachment).count(),
-        "chunks": db.query(RagChunk).count(),
+        "mode": "demo" if user.is_demo else "gmail",
+        "emails_indexed": q(db, RagChunk, RagChunk.email_id).filter(RagChunk.source_type == "email").distinct().count(),
+        "sent_indexed": q(db, SentEmailRecord).count(),
+        "attachments": q(db, EmailAttachment).count(),
+        "chunks": q(db, RagChunk).count(),
         "embedder": get_embedder().name,
         "reranker": reranker.name if reranker else None,
         "llm_available": bool(os.environ.get("GROQ_API_KEY")),
@@ -54,11 +55,16 @@ def sync(
     max_inbox: int = Query(default=100, ge=1, le=500),
     max_sent: int = Query(default=50, ge=0, le=300),
     db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
+    limits.check(f"sync:{user.id}", 6, 3600, "Sync was run many times this hour. Try again later.")
     try:
-        return sync_mailbox(db, max_inbox=max_inbox, max_sent=max_sent)
+        return sync_mailbox(db, user, max_inbox=max_inbox, max_sent=max_sent)
+    except GmailAuthError:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Sync failed: {e}")
+        print(f"[RAG] Sync failed: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=502, detail=f"Sync failed ({type(e).__name__}).")
 
 
 @router.post("/reindex")
@@ -67,15 +73,16 @@ def reindex(db: Session = Depends(get_db)):
 
 
 @router.post("/ask")
-def ask(payload: AskRequest, db: Session = Depends(get_db)):
+def ask(payload: AskRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    limits.llm_call(user.id)
     return answer_question(db, payload.question.strip(), email_id=payload.email_id)
 
 
 @router.get("/attachments/{email_id}")
 def attachments(email_id: str, db: Session = Depends(get_db)):
-    rows = db.query(EmailAttachment).filter(EmailAttachment.email_id == email_id).all()
+    rows = q(db, EmailAttachment).filter(EmailAttachment.email_id == email_id).all()
     indexed = {
-        r[0] for r in db.query(RagChunk.attachment_name)
+        r[0] for r in q(db, RagChunk, RagChunk.attachment_name)
         .filter(RagChunk.email_id == email_id, RagChunk.source_type == "attachment").distinct().all()
     }
     return [
@@ -89,12 +96,19 @@ def attachments(email_id: str, db: Session = Depends(get_db)):
 def eval_run(
     with_answers: bool = Query(default=True),
     db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
-    demo = is_demo_mode()
-    path = question_file(demo)
+    # The test questions describe the demo mailbox; on a real inbox they'd be meaningless.
+    if not user.is_demo:
+        raise HTTPException(status_code=400, detail="The test set runs on the demo mailbox. "
+                                                    "Use 'Try the demo' to run it.")
+    if with_answers and not os.environ.get("GROQ_API_KEY"):
+        with_answers = False
+    limits.check(f"eval:{user.id}", 5, 3600, "The test set was run several times this hour. Try again later.")
+    path = question_file(True)
     if not path.exists():
         raise HTTPException(status_code=404, detail=f"No question set at {path.name}")
-    if db.query(EmailRecord).count() == 0:
+    if q(db, EmailRecord).count() == 0:
         raise HTTPException(status_code=400, detail="Nothing indexed yet. Run Sync for search first.")
     questions = json.loads(path.read_text())
     results = run_evaluation(db, questions, with_answers=with_answers,

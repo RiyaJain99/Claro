@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bell, LogOut, MailCheck, Moon, PenSquare, Sparkles, Sun, User, Zap } from 'lucide-react'
+import { Bell, LogOut, MailCheck, Moon, PenSquare, Sparkles, Sun, Trash2, User, Zap } from 'lucide-react'
 
 export type View = 'inbox' | 'priority' | 'analytics' | 'drafts' | 'ask' | 'quality' | 'reply'
 
@@ -8,6 +8,8 @@ type Props = {
     setView: (v: View) => void
     onCompose: () => void
     onLogout: () => void
+    onDeleteAccount?: () => void
+    accountLabel: string
     draftsCount: number
     correctionsCount: number
     autoSendEnabled: boolean
@@ -35,8 +37,9 @@ const iconButton = 'p-2 rounded text-on-surface-variant hover:text-on-surface ho
  * and a menu with auto-send and log out).
  */
 export default function Masthead(props: Props) {
-    const { view, setView, onCompose, onLogout, draftsCount, correctionsCount, autoSendEnabled,
-        onToggleAutoSend, unclassifiedCount, onClassifyUnclassified, classifying, onToggleTheme, theme } = props
+    const { view, setView, onCompose, onLogout, onDeleteAccount, accountLabel, draftsCount, correctionsCount,
+        autoSendEnabled, onToggleAutoSend, unclassifiedCount, onClassifyUnclassified, classifying, onToggleTheme,
+        theme } = props
     const [menuOpen, setMenuOpen] = useState(false)
     const menuRef = useRef<HTMLDivElement>(null)
 
@@ -128,6 +131,10 @@ export default function Masthead(props: Props) {
                         </button>
                         {menuOpen && (
                             <div role="menu" className="absolute right-0 mt-2 w-72 bg-surface-container-lowest border border-outline-variant rounded-lg shadow-lg p-2 flex flex-col gap-1">
+                                <div className="px-3 pt-1 pb-2 border-b border-outline-variant mb-1">
+                                    <p className="font-label text-label-md text-on-surface-variant">Signed in as</p>
+                                    <p className="font-mono text-mono-md text-on-surface truncate">{accountLabel}</p>
+                                </div>
                                 <button
                                     onClick={onToggleAutoSend}
                                     title={autoSendEnabled
@@ -142,8 +149,9 @@ export default function Masthead(props: Props) {
                                     </span>
                                 </button>
                                 {autoSendEnabled && (
-                                    <p className="px-3 pb-1 font-body text-body-md text-error">
-                                        Replies to flagged emails send instantly, with no confirmation step.
+                                    <p className="px-3 pb-1 font-body text-body-md text-on-surface-variant">
+                                        Replies send without review, but only to people you've emailed before,
+                                        never to spam or promotions, and without using your other emails.
                                     </p>
                                 )}
                                 {correctionsCount > 0 && (
@@ -153,6 +161,15 @@ export default function Masthead(props: Props) {
                                     </div>
                                 )}
                                 <div className="border-t border-outline-variant my-1" />
+                                {onDeleteAccount && (
+                                    <button
+                                        onClick={onDeleteAccount}
+                                        className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-error hover:bg-error-container hover:text-on-error-container transition-colors font-label text-label-lg"
+                                    >
+                                        <Trash2 size={15} />
+                                        Delete my data
+                                    </button>
+                                )}
                                 <button
                                     onClick={onLogout}
                                     className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-on-surface-variant hover:bg-error-container hover:text-on-error-container transition-colors font-label text-label-lg"

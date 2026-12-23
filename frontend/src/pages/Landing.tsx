@@ -26,7 +26,7 @@ const stackCards = [
 const features = [
     { icon: <Sparkles size={20} />, label: 'AI Classification', desc: '18 categories' },
     { icon: <Zap size={20} />, label: 'Smart Replies', desc: 'One-click drafts' },
-    { icon: <Shield size={20} />, label: 'Private', desc: 'Stored locally' },
+    { icon: <Shield size={20} />, label: 'Private', desc: 'Only you see your mail' },
 ]
 
 function GoogleIcon() {
@@ -77,7 +77,9 @@ function useTiltCards() {
     return { containerRef, cardRefs, handleMouseMove, handleMouseLeave }
 }
 
-export default function Landing() {
+type LandingProps = { gmailLogin: boolean; message?: string }
+
+export default function Landing({ gmailLogin, message }: LandingProps) {
     const { containerRef, cardRefs, handleMouseMove, handleMouseLeave } = useTiltCards()
 
     return (
@@ -107,7 +109,7 @@ export default function Landing() {
                     <div className="flex flex-col gap-stack-lg max-w-xl z-10 relative opacity-0 animate-fade-in-up">
                         <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-container-highest border border-outline-variant w-max">
                             <Sparkles size={14} className="text-primary" />
-                            <span className="font-label-md text-label-md text-on-surface-variant">Powered by Llama 3.1 · Groq</span>
+                            <span className="font-label-md text-label-md text-on-surface-variant">Powered by GPT-OSS 20B · Groq</span>
                         </div>
 
                         <div className="flex flex-col gap-stack-sm">
@@ -121,16 +123,39 @@ export default function Landing() {
                         </div>
 
                         <div className="flex flex-col gap-stack-sm mt-2">
-                            <a
-                                href="/auth/login"
-                                className="bg-surface-container-lowest border border-outline-variant hover:bg-surface-container transition-colors duration-300 rounded-full px-6 py-4 flex items-center justify-center gap-3 w-max font-headline-sm text-headline-sm text-on-surface group shadow-sm"
-                            >
-                                <GoogleIcon />
-                                Connect Gmail to get started
-                                <ArrowRight size={18} className="text-outline group-hover:text-primary group-hover:translate-x-1 transition-all duration-300" />
-                            </a>
-                            <p className="font-label-sm text-label-sm text-outline tracking-wider uppercase mt-2">
-                                Read-only access · No emails stored on external servers
+                            {message && (
+                                <p role="alert" className="font-body-md text-body-md text-on-warning-container bg-warning-container rounded-md px-4 py-3 max-w-lg">
+                                    {message}
+                                </p>
+                            )}
+                            <div className="flex flex-wrap items-center gap-3">
+                                {gmailLogin && (
+                                    <a
+                                        href="/auth/login"
+                                        className="bg-surface-container-lowest border border-outline-variant hover:bg-surface-container transition-colors duration-300 rounded-full px-6 py-4 flex items-center justify-center gap-3 w-max font-headline-sm text-headline-sm text-on-surface group shadow-sm"
+                                    >
+                                        <GoogleIcon />
+                                        Sign in with Google
+                                        <ArrowRight size={18} className="text-outline group-hover:text-primary group-hover:translate-x-1 transition-all duration-300" />
+                                    </a>
+                                )}
+                                <a
+                                    href="/auth/demo"
+                                    className={`rounded-full px-6 py-4 flex items-center justify-center gap-2 w-max font-label text-label-lg transition-colors duration-300 ${gmailLogin
+                                        ? 'text-primary hover:bg-surface-container'
+                                        : 'bg-primary text-on-primary hover:bg-primary-container'}`}
+                                >
+                                    Try the demo
+                                    <ArrowRight size={16} />
+                                </a>
+                            </div>
+                            <p className="font-body-md text-body-md text-on-surface-variant max-w-lg">
+                                {gmailLogin
+                                    ? 'Gmail sign-in is invite-only while Claro is in Google\'s testing mode. The demo uses a sample mailbox, no account needed.'
+                                    : 'The demo uses a sample mailbox, no account needed.'}
+                            </p>
+                            <p className="font-label-sm text-label-sm text-outline tracking-wider uppercase mt-1 max-w-2xl">
+                                Private to your account · Codes &amp; card numbers removed before AI · Delete anytime
                             </p>
                         </div>
                     </div>

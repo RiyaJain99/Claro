@@ -4,6 +4,7 @@ import { api } from '../../api/client'
 import type { AskResponse, RagStatus } from '../../types'
 import CitedText from './CitedText'
 import SourceList from './SourceList'
+import AiStatus from './AiStatus'
 import { basedOn, errorMessage, senderName } from './utils'
 
 type Props = {
@@ -112,6 +113,8 @@ export default function AskInboxView({ onOpenEmail, onDraftReply }: Props) {
                         {syncing ? 'Syncing…' : 'Sync for search'}
                     </button>
                 </section>
+
+                <AiStatus />
 
                 {fewIndexed && !syncing && (
                     <p className="font-body-md text-body-md text-on-surface-variant bg-surface-container-low border border-outline-variant rounded-lg px-4 py-3 -mt-2">

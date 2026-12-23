@@ -1,14 +1,35 @@
-import base64
-import os
-from email.mime.text import MIMEText
-from pathlib import Path
-from typing import Optional, List, Dict, Any
+"""
+GMAIL SERVICE - every Gmail API call, made with the signed-in user's own
+Google token. Demo visitors get the built-in fictional mailbox instead.
 
+Real users never fall back to demo data: if Google rejects their token
+(expired, revoked, or the 7-day limit while the app is in Google's testing
+mode), GmailAuthError is raised and the API answers 401 so they sign in again.
+"""
+
+import base64
+import re
+from html.parser import HTMLParser
+import json
+from email.mime.text import MIMEText
+from typing import Any, Dict, List, Optional
+
+from fastapi import HTTPException
+from google.auth.exceptions import RefreshError, TransportError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
+from sqlalchemy.orm import Session
 
-from app.config import TOKEN_FILE, SCOPES
+from app.config import SCOPES
+from app.database import User
+from app.security import decrypt_token, encrypt_token
+
+
+class GmailAuthError(Exception):
+    """The user's Google sign-in is no longer valid; they need to sign in again."""
+
 
 MOCK_EMAILS = [
     {
@@ -74,140 +95,185 @@ MOCK_EMAILS = [
 ]
 
 
-def get_gmail_creds() -> Optional[Credentials]:
-    """Load and refresh credentials if they exist."""
-    if not TOKEN_FILE.exists():
-        return None
+# ─── Credentials ──────────────────────────────────────────────────────────────
 
+def credentials_for(db: Session, user: User) -> Credentials:
+    """The user's Google credentials, refreshed (and re-saved encrypted) when expired."""
+    if user.is_demo or not user.token_encrypted:
+        raise GmailAuthError("No Google account connected.")
     try:
-        content = TOKEN_FILE.read_text()
-        if "demo-token" in content or '"mock": true' in content:
-            return None
-        creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
-        if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-            TOKEN_FILE.write_text(creds.to_json())
-        return creds if creds and creds.valid else None
-    except Exception:
-        return None
-
-def is_authenticated() -> bool:
-    """Check if valid Gmail credentials or Demo mode active."""
-    if TOKEN_FILE.exists():
+        info = json.loads(decrypt_token(user.token_encrypted))
+        creds = Credentials.from_authorized_user_info(info, SCOPES)
+    except (ValueError, KeyError) as e:
+        raise GmailAuthError(str(e)) from e
+    if creds.expired and creds.refresh_token:
         try:
-            content = TOKEN_FILE.read_text()
-            if "demo-token" in content or '"mock": true' in content:
-                return True
-        except Exception:
-            pass
-    creds = get_gmail_creds()
-    return creds is not None and creds.valid
+            creds.refresh(Request())
+        except RefreshError as e:
+            raise GmailAuthError("Google sign-in expired.") from e
+        except TransportError as e:
+            raise HTTPException(status_code=503, detail="Couldn't reach Google. Try again shortly.") from e
+        user.token_encrypted = encrypt_token(creds.to_json())
+        db.commit()
+    if not creds.valid:
+        raise GmailAuthError("Google sign-in expired.")
+    return creds
 
-def get_gmail_service():
-    """Build and return Gmail API service client."""
-    creds = get_gmail_creds()
-    if not creds:
-        raise ValueError("User not authenticated with Google. Please log in.")
-    return build('gmail', 'v1', credentials=creds)
+
+def gmail_service_for(db: Session, user: User):
+    return build("gmail", "v1", credentials=credentials_for(db, user), cache_discovery=False)
+
+
+def _call(request):
+    """Execute a Gmail API request, turning auth failures into GmailAuthError."""
+    try:
+        return request.execute()
+    except RefreshError as e:
+        raise GmailAuthError("Google sign-in expired.") from e
+    except TransportError as e:
+        raise HTTPException(status_code=503, detail="Couldn't reach Google. Try again shortly.") from e
+    except HttpError as e:
+        if e.resp is not None and e.resp.status in (401, 403) and "insufficient" not in str(e).lower():
+            raise GmailAuthError("Google rejected the request; sign in again.") from e
+        raise
+
+
+def profile_email(creds: Credentials) -> str:
+    """The Gmail address of freshly granted credentials (used to create the account)."""
+    service = build("gmail", "v1", credentials=creds, cache_discovery=False)
+    return service.users().getProfile(userId="me").execute()["emailAddress"].lower()
+
+
+def revoke(token_json: str) -> None:
+    """Best-effort: tell Google to revoke Claro's access to this account."""
+    import requests
+    try:
+        info = json.loads(token_json)
+        token = info.get("refresh_token") or info.get("token")
+        if token:
+            requests.post("https://oauth2.googleapis.com/revoke", params={"token": token}, timeout=10)
+    except Exception as e:
+        print(f"[GmailService] Token revoke failed: {e}")
+
+
+# ─── Reading mail ─────────────────────────────────────────────────────────────
+
+class _HTMLText(HTMLParser):
+    """Turns an HTML email into readable text: drops scripts, styles and hidden
+    elements, keeps line breaks at block tags. Claro shows bodies as plain text
+    and sends them to the AI as text, so no markup from a sender ever runs."""
+    BLOCK = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "blockquote", "hr"}
+    SKIP = {"script", "style", "head", "title", "noscript", "template", "svg"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out: List[str] = []
+        self.skip_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        style = (dict(attrs).get("style") or "").replace(" ", "").lower()
+        if tag in self.SKIP or "display:none" in style:
+            self.skip_depth += 1
+        elif tag in self.BLOCK:
+            self.out.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP and self.skip_depth:
+            self.skip_depth -= 1
+        elif tag in self.BLOCK:
+            self.out.append("\n")
+
+    def handle_data(self, data):
+        if not self.skip_depth:
+            self.out.append(data)
+
+
+def html_to_text(html: str) -> str:
+    parser = _HTMLText()
+    try:
+        parser.feed(html)
+        parser.close()
+    except Exception:
+        return re.sub(r"<[^>]+>", " ", html)
+    text = "".join(parser.out).replace("\xa0", " ")
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r" *\n *", "\n", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def _decode(data: str) -> str:
+    try:
+        return base64.urlsafe_b64decode(data).decode('utf-8', errors='ignore')
+    except Exception:
+        return ""
+
 
 def parse_email_body(payload: Dict[str, Any]) -> str:
-    """Recursively parse plain text body from the message payload."""
-    if 'parts' in payload:
-        for part in payload['parts']:
-            mime_type = part.get('mimeType')
-            body = part.get('body', {})
-            data = body.get('data')
-            if mime_type == 'text/plain' and data:
-                try:
-                    return base64.urlsafe_b64decode(data).decode('utf-8', errors='ignore')
-                except Exception:
-                    pass
-        for part in payload['parts']:
-            if 'parts' in part:
-                body_text = parse_email_body(part)
-                if body_text:
-                    return body_text
-    else:
-        body = payload.get('body', {})
-        data = body.get('data')
-        if data:
-            try:
-                return base64.urlsafe_b64decode(data).decode('utf-8', errors='ignore')
-            except Exception:
-                pass
-    return ""
+    """The message's text: its text/plain part, else its HTML part turned into text."""
+    plain, html = _find_bodies(payload)
+    if plain.strip():
+        return plain
+    return html_to_text(html) if html else ""
 
-def get_latest_emails(max_results: int = 15) -> List[Dict[str, Any]]:
-    """Fetch the latest messages from the user's Gmail inbox or return demo emails."""
-    try:
-        service = get_gmail_service()
-        results = service.users().messages().list(
-            userId='me', 
-            q='label:INBOX', 
-            maxResults=max_results
-        ).execute()
-        
-        messages = results.get('messages', [])
-        if not messages:
-            return MOCK_EMAILS[:max_results]
 
-        parsed_emails = []
-        for msg in messages:
-            try:
-                msg_detail = service.users().messages().get(
-                    userId='me', 
-                    id=msg['id'], 
-                    format='full'
-                ).execute()
-                
-                headers = msg_detail.get('payload', {}).get('headers', [])
-                subject = "No Subject"
-                sender = "Unknown Sender"
-                recipient = "Unknown Recipient"
-                date = ""
-                
-                for h in headers:
-                    name = h.get('name', '').lower()
-                    if name == 'subject':
-                        subject = h.get('value')
-                    elif name == 'from':
-                        sender = h.get('value')
-                    elif name == 'to':
-                        recipient = h.get('value')
-                    elif name == 'date':
-                        date = h.get('value')
-                
-                snippet = msg_detail.get('snippet', '')
-                body = parse_email_body(msg_detail.get('payload', {}))
-                
-                parsed_emails.append({
-                    "id": msg['id'],
-                    "threadId": msg['threadId'],
-                    "subject": subject,
-                    "sender": sender,
-                    "recipient": recipient,
-                    "date": date,
-                    "snippet": snippet,
-                    "body": body or snippet
-                })
-            except Exception as e:
-                print(f"Error fetching message {msg['id']}: {e}")
-                continue
-                
-        return parsed_emails if parsed_emails else MOCK_EMAILS[:max_results]
-    except Exception as e:
-        print(f"[GmailService] Demo/Fallback mode active: {e}")
+def _find_bodies(payload: Dict[str, Any]) -> tuple:
+    mime_type = payload.get('mimeType', '')
+    data = payload.get('body', {}).get('data')
+    if 'parts' not in payload:
+        if not data:
+            return "", ""
+        text = _decode(data)
+        if mime_type == 'text/html' or (not mime_type and re.search(r"<(html|body|div|p|table|br)\b", text, re.I)):
+            return "", text
+        return text, ""
+    plain = html = ""
+    for part in payload['parts']:
+        if part.get('filename'):          # attachments are not the body
+            continue
+        p_plain, p_html = _find_bodies(part)
+        plain = plain or p_plain
+        html = html or p_html
+        if plain:
+            break
+    return plain, html
+
+
+def _parse_message(detail: Dict[str, Any]) -> Dict[str, Any]:
+    headers = _header_map(detail)
+    snippet = detail.get("snippet", "")
+    return {
+        "id": detail["id"],
+        "threadId": detail.get("threadId", ""),
+        "subject": headers.get("subject", "No Subject"),
+        "sender": headers.get("from", "Unknown Sender"),
+        "recipient": headers.get("to", ""),
+        "date": headers.get("date", ""),
+        "snippet": snippet,
+        "body": parse_email_body(detail.get("payload", {})) or snippet,
+    }
+
+
+def get_latest_emails(db: Session, user: User, max_results: int = 15) -> List[Dict[str, Any]]:
+    """Latest inbox messages for this user (the demo mailbox for demo visitors)."""
+    if user.is_demo:
         return MOCK_EMAILS[:max_results]
+    service = gmail_service_for(db, user)
+    listing = _call(service.users().messages().list(userId="me", q="label:INBOX", maxResults=max_results))
+    parsed = []
+    for msg in listing.get("messages", []):
+        try:
+            parsed.append(_parse_message(_call(service.users().messages().get(userId="me", id=msg["id"], format="full"))))
+        except GmailAuthError:
+            raise
+        except Exception as e:
+            print(f"[GmailService] Skipped a message that failed to load: {type(e).__name__}")
+    return parsed
+
 
 # ─── Extra fetching for the search index (RAG) ────────────────────────────────
 
 MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024   # skip PDFs larger than 5 MB
 MAX_ATTACHMENTS_PER_EMAIL = 3
-
-
-def is_demo_mode() -> bool:
-    """True when the app runs on the built-in demo mailbox instead of Gmail."""
-    return get_gmail_creds() is None
 
 
 def _header_map(msg_detail: Dict[str, Any]) -> Dict[str, str]:
@@ -251,79 +317,64 @@ def _pdf_attachments(service, msg_id: str, payload: Dict[str, Any]) -> List[Dict
     return found
 
 
-def fetch_messages_for_index(query: str, max_results: int = 100) -> List[Dict[str, Any]]:
+def fetch_messages_for_index(db: Session, user: User, query: str, max_results: int = 100) -> List[Dict[str, Any]]:
     """
-    Fetch messages matching a Gmail search query, with PDF attachment text.
-
-    Used by "Sync for search" to index more mail than the inbox list shows,
-    e.g. query='label:INBOX' or query='label:SENT'.
+    Messages matching a Gmail search query, with PDF attachment text.
+    Used by "Sync for search", e.g. query='label:INBOX' or query='label:SENT'.
     """
-    service = get_gmail_service()
+    service = gmail_service_for(db, user)
     messages: List[Dict[str, Any]] = []
     page_token = None
     while len(messages) < max_results:
-        resp = service.users().messages().list(
-            userId='me', q=query, maxResults=min(100, max_results - len(messages)),
-            pageToken=page_token,
-        ).execute()
-        messages.extend(resp.get('messages', []))
-        page_token = resp.get('nextPageToken')
+        resp = _call(service.users().messages().list(
+            userId="me", q=query, maxResults=min(100, max_results - len(messages)), pageToken=page_token,
+        ))
+        messages.extend(resp.get("messages", []))
+        page_token = resp.get("nextPageToken")
         if not page_token:
             break
 
     parsed = []
     for msg in messages[:max_results]:
         try:
-            detail = service.users().messages().get(userId='me', id=msg['id'], format='full').execute()
-            headers = _header_map(detail)
-            payload = detail.get('payload', {})
-            snippet = detail.get('snippet', '')
-            parsed.append({
-                "id": msg['id'],
-                "threadId": msg.get('threadId', ''),
-                "subject": headers.get('subject', 'No Subject'),
-                "sender": headers.get('from', 'Unknown Sender'),
-                "recipient": headers.get('to', ''),
-                "date": headers.get('date', ''),
-                "snippet": snippet,
-                "body": parse_email_body(payload) or snippet,
-                "attachments": _pdf_attachments(service, msg['id'], payload),
-            })
+            detail = _call(service.users().messages().get(userId="me", id=msg["id"], format="full"))
+            data = _parse_message(detail)
+            data["attachments"] = _pdf_attachments(service, msg["id"], detail.get("payload", {}))
+            parsed.append(data)
+        except GmailAuthError:
+            raise
         except Exception as e:
-            print(f"[GmailService] Error fetching message {msg.get('id')}: {e}")
+            print(f"[GmailService] Skipped a message that failed to load: {type(e).__name__}")
     return parsed
 
 
-def create_gmail_draft(to_email: str, subject: str, body_text: str, thread_id: Optional[str] = None) -> Dict[str, Any]:
-    """Create a draft reply in the user's Gmail account or return mock draft in demo mode."""
-    try:
-        service = get_gmail_service()
-        message = MIMEText(body_text)
-        message['to'] = to_email
-        message['subject'] = subject
-        raw_message = {}
-        if thread_id:
-            raw_message['threadId'] = thread_id
-        raw_message['raw'] = base64.urlsafe_b64encode(message.as_bytes()).decode('utf-8')
-        draft_body = {'message': raw_message}
-        return service.users().drafts().create(userId='me', body=draft_body).execute()
-    except Exception as e:
-        print(f"[GmailService] Demo mode create_gmail_draft: {e}")
-        return {"id": "demo_draft_123", "message": {"id": "demo_msg_123"}}
+# ─── Writing mail ─────────────────────────────────────────────────────────────
 
-def send_gmail_reply(to_email: str, subject: str, body_text: str, thread_id: Optional[str] = None) -> Dict[str, Any]:
-    """Send an email directly from the user's Gmail account or return mock response in demo mode."""
-    try:
-        service = get_gmail_service()
-        message = MIMEText(body_text)
-        message['to'] = to_email
-        message['subject'] = subject
-        raw_message = {}
-        if thread_id:
-            raw_message['threadId'] = thread_id
-        raw_message['raw'] = base64.urlsafe_b64encode(message.as_bytes()).decode('utf-8')
-        return service.users().messages().send(userId='me', body=raw_message).execute()
-    except Exception as e:
-        print(f"[GmailService] Demo mode send_gmail_reply: {e}")
-        return {"id": "demo_sent_123"}
+def _raw_message(to_email: str, subject: str, body_text: str, thread_id: Optional[str]) -> Dict[str, Any]:
+    message = MIMEText(body_text)
+    message["to"] = to_email
+    message["subject"] = subject
+    raw = {"raw": base64.urlsafe_b64encode(message.as_bytes()).decode("utf-8")}
+    if thread_id:
+        raw["threadId"] = thread_id
+    return raw
 
+
+def create_gmail_draft(db: Session, user: User, to_email: str, subject: str, body_text: str,
+                       thread_id: Optional[str] = None) -> Dict[str, Any]:
+    """Save a draft in the user's Gmail. Demo visitors get a pretend draft id."""
+    if user.is_demo:
+        return {"id": "demo_draft", "message": {"id": "demo_msg"}}
+    service = gmail_service_for(db, user)
+    return _call(service.users().drafts().create(
+        userId="me", body={"message": _raw_message(to_email, subject, body_text, thread_id)}))
+
+
+def send_gmail_reply(db: Session, user: User, to_email: str, subject: str, body_text: str,
+                     thread_id: Optional[str] = None) -> Dict[str, Any]:
+    """Send from the user's Gmail. Demo visitors' sends are pretend and go nowhere."""
+    if user.is_demo:
+        return {"id": "demo_sent"}
+    service = gmail_service_for(db, user)
+    return _call(service.users().messages().send(
+        userId="me", body=_raw_message(to_email, subject, body_text, thread_id)))

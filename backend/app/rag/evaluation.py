@@ -34,7 +34,7 @@ from typing import Dict, List
 
 from sqlalchemy.orm import Session
 
-from app.database import EmailRecord, RagEvalRun, SentEmailRecord
+from app.database import EmailRecord, RagEvalRun, SentEmailRecord, q
 from app.rag.answer import answer_question
 from app.rag.embeddings import get_embedder, get_reranker
 from app.rag.retriever import rank_emails, search
@@ -50,10 +50,10 @@ def question_file(demo: bool) -> Path:
 
 
 def _subject_of(db: Session, email_id: str) -> str:
-    rec = db.query(EmailRecord).filter(EmailRecord.id == email_id).first()
+    rec = q(db, EmailRecord).filter(EmailRecord.id == email_id).first()
     if rec:
         return rec.subject or ""
-    sent = db.query(SentEmailRecord).filter(SentEmailRecord.id == email_id).first()
+    sent = q(db, SentEmailRecord).filter(SentEmailRecord.id == email_id).first()
     return sent.subject if sent else ""
 
 
@@ -127,27 +127,39 @@ def save_run(db: Session, results: Dict) -> str:
 
 
 def latest_run(db: Session):
-    run = db.query(RagEvalRun).order_by(RagEvalRun.created_at.desc()).first()
+    run = q(db, RagEvalRun).order_by(RagEvalRun.created_at.desc()).first()
     return json.loads(run.results_json) if run else None
 
 
 def main() -> None:
     import argparse
 
-    from app.database import SessionLocal, create_tables
-    from app.gmail_service import is_demo_mode
+    from app.database import SessionLocal, User, create_tables
     from app.rag.index import sync_mailbox
 
     parser = argparse.ArgumentParser(description="Run the RAG test set and print the metrics.")
     parser.add_argument("--no-answers", action="store_true", help="retrieval metrics only (no LLM calls)")
     parser.add_argument("--sync", action="store_true", help="sync the mailbox before evaluating")
+    parser.add_argument("--user-email", help="evaluate this signed-in Gmail user's mailbox "
+                                             "(with eval/questions.json); default: the demo mailbox")
     args = parser.parse_args()
 
     create_tables()
     db = SessionLocal()
-    demo = is_demo_mode()
-    if args.sync:
-        print(sync_mailbox(db, demo=demo))
+    if args.user_email:
+        user = db.query(User).filter(User.email == args.user_email.lower()).first()
+        if user is None:
+            raise SystemExit(f"No user {args.user_email}; sign in to Claro with that account first.")
+    else:
+        user = db.query(User).filter(User.email == "eval@demo.local").first()
+        if user is None:
+            user = User(email="eval@demo.local", is_demo=True)
+            db.add(user)
+            db.commit()
+    db.info["user_id"] = user.id
+    demo = user.is_demo
+    if args.sync or (demo and not q(db, EmailRecord).first()):
+        print(sync_mailbox(db, user))
     path = question_file(demo)
     qs = json.loads(path.read_text())
     print(f"Question set: {path.name} ({len(qs)} questions)")

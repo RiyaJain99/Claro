@@ -33,6 +33,7 @@ backend/.env
 backend/app/.env
 backend/token.json
 backend/credentials.json
+backend/.secret_key
 backend/.oauth_cache/
 
 # Runtime data

@@ -62,18 +62,16 @@ def test_sync_indexes_demo_mailbox(synced, client):
     assert status["chunks"] >= 30 and status["embedder"] == "hashing-fallback"
 
 
-def test_search_finds_overdue_invoice(synced):
-    from app.database import SessionLocal
+def test_search_finds_overdue_invoice(synced, user_db):
     from app.rag.retriever import rank_emails, search
-    db = SessionLocal()
+    db = user_db
     hits = search(db, "Which invoice is overdue and how much is it?", top_k=8)
     assert "msg_004" in rank_emails(hits)[:3]
 
 
-def test_search_reaches_attachment_pages(synced):
-    from app.database import SessionLocal
+def test_search_reaches_attachment_pages(synced, user_db):
     from app.rag.retriever import search
-    db = SessionLocal()
+    db = user_db
     hits = search(db, "Groq LLM integration budget cap per month", top_k=5)
     assert any(h.source_type == "attachment" and h.page == 2 for h in hits)
 
@@ -141,11 +139,10 @@ def test_grounded_draft_strips_markers_and_flags_unsourced(client, synced, monke
     assert len(data["sources"]) == 1 and data["sources"][0]["email_id"] != "msg_006"
 
 
-def test_llm_answer_path_renumbers_and_returns_cited_sources(client, synced, monkeypatch):
+def test_llm_answer_path_renumbers_and_returns_cited_sources(client, synced, monkeypatch, user_db):
     import app.ai as ai
-    from app.database import SessionLocal
     from app.rag.retriever import search
-    db = SessionLocal()
+    db = user_db
     hits = search(db, "Which invoices are still unpaid, and when were they due?", top_k=6)
     k = next(i for i, h in enumerate(hits, start=1) if h.email_id == "msg_004")
     content = json.dumps({"found": True, "answer": f"Invoice #INV-2026-089 for $1,250.00 is unpaid; it was due Aug 1, 2026 [{k}]."})
@@ -163,18 +160,20 @@ def test_llm_not_found(client, synced, monkeypatch):
     assert data["found"] is False and data["sources"] == []
 
 
-def test_search_cache_outlives_session(synced):
+def test_search_cache_outlives_session(client, synced):
     """The retriever cache must still work after the session that filled it
     has committed and closed (a later request uses a new session)."""
     from app.database import SessionLocal
     from app.rag.retriever import search
 
     first = SessionLocal()
+    first.info["user_id"] = client.user_id
     assert search(first, "AWS bill")
     first.commit()   # expires every ORM object loaded by this session
     first.close()
 
     second = SessionLocal()
+    second.info["user_id"] = client.user_id
     try:
         hits = search(second, "Kestrel AI interview")
         assert hits and hits[0].text
@@ -199,19 +198,20 @@ def test_demo_inbox_load_indexes_sent_mail_and_pdfs(client):
     assert files and files[0]["filename"] == "Q3_Roadmap.pdf"
 
 
-def test_old_database_gets_new_attachment_column(tmp_path):
-    """A database made by the first RAG version (no size_bytes) is upgraded on start."""
+def test_single_user_database_is_moved_aside(tmp_path, monkeypatch):
+    """A database from the single-user version is renamed, never deleted, and replaced."""
     import sqlalchemy as sa
     import app.database as database
-    old = sa.create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    path = tmp_path / "email_agent.db"
+    old = sa.create_engine(f"sqlite:///{path}")
     with old.begin() as conn:
-        conn.execute(sa.text("CREATE TABLE email_attachments (id VARCHAR PRIMARY KEY, email_id VARCHAR, "
-                             "filename TEXT, mime_type VARCHAR, page_count INTEGER, pages_json TEXT, created_at DATETIME)"))
-    real = database.engine
-    database.engine = old
-    try:
-        database.create_tables()
-    finally:
-        database.engine = real
-    cols = {c["name"] for c in sa.inspect(old).get_columns("email_attachments")}
-    assert "size_bytes" in cols
+        conn.execute(sa.text("CREATE TABLE emails (id VARCHAR PRIMARY KEY, subject TEXT)"))
+        conn.execute(sa.text("INSERT INTO emails VALUES ('m1', 'old mail')"))
+    old.dispose()
+    monkeypatch.setattr(database, "engine", sa.create_engine(f"sqlite:///{path}"))
+    monkeypatch.setattr(database, "IS_SQLITE", True)      # also when the suite runs on Postgres
+    database.create_tables()
+    backup = tmp_path / "email_agent.single-user-backup.db"
+    assert backup.exists()
+    cols = {c["name"] for c in sa.inspect(database.engine).get_columns("emails")}
+    assert "user_id" in cols

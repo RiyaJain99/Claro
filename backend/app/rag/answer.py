@@ -20,7 +20,8 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from app.database import EmailRecord, SentEmailRecord
+from app.database import EmailRecord, SentEmailRecord, q
+from app.llm_safety import UNTRUSTED_RULES, redact, untrusted
 from app.rag.bm25 import tokenize
 from app.rag.retriever import Hit, rank_emails, search
 
@@ -43,10 +44,10 @@ def _content(hit_text: str) -> str:
 
 
 def _email_meta(db: Session, email_id: str) -> Dict:
-    rec = db.query(EmailRecord).filter(EmailRecord.id == email_id).first()
+    rec = q(db, EmailRecord).filter(EmailRecord.id == email_id).first()
     if rec:
         return {"subject": rec.subject, "sender": rec.sender, "date": rec.date_str, "thread_id": rec.thread_id}
-    sent = db.query(SentEmailRecord).filter(SentEmailRecord.id == email_id).first()
+    sent = q(db, SentEmailRecord).filter(SentEmailRecord.id == email_id).first()
     if sent:
         return {"subject": sent.subject, "sender": f"You, to {sent.recipient}", "date": sent.date_str,
                 "thread_id": sent.thread_id}
@@ -110,7 +111,7 @@ def _renumber(answer: str, n_sources: int):
 
 def _llm_answer(db: Session, question: str, hits: List[Hit]) -> Optional[Dict]:
     """Ask the LLM; returns None if no API key or the call fails."""
-    from app.ai import _create_completion_with_retry, get_groq_client
+    from app.ai import MODEL, _create_completion_with_retry, get_groq_client
 
     try:
         client = get_groq_client()
@@ -118,7 +119,8 @@ def _llm_answer(db: Session, question: str, hits: List[Hit]) -> Optional[Dict]:
         return None
 
     sources_text = "\n\n".join(
-        f"[{i}] ({_label(db, h)})\n{_content(h.text)}" for i, h in enumerate(hits, start=1)
+        f"[{i}] ({redact(_label(db, h))})\n{untrusted(_content(h.text), limit=1800)}"
+        for i, h in enumerate(hits, start=1)
     )
     system_prompt = (
         "You answer questions about the user's own mailbox. Use ONLY the numbered sources below.\n"
@@ -128,13 +130,14 @@ def _llm_answer(db: Session, question: str, hits: List[Hit]) -> Optional[Dict]:
         "- Answer in 1 to 3 short sentences. Address the user as 'you'.\n"
         "- Emails marked 'You, to ...' were sent BY the user.\n"
         "- If the sources do not contain the answer, set found to false. Never guess.\n"
-        'Return JSON only: {"found": true or false, "answer": "..."}'
+        'Return JSON only: {"found": true or false, "answer": "..."}\n'
+        + UNTRUSTED_RULES
     )
     user_prompt = f"Sources:\n{sources_text}\n\nQuestion: {question}"
     try:
         response = _create_completion_with_retry(
             client,
-            model="openai/gpt-oss-20b",
+            model=MODEL,
             messages=[{"role": "system", "content": system_prompt},
                       {"role": "user", "content": user_prompt}],
             response_format={"type": "json_object"},
@@ -145,7 +148,7 @@ def _llm_answer(db: Session, question: str, hits: List[Hit]) -> Optional[Dict]:
         data = json.loads(response.choices[0].message.content or "{}")
         return {"found": bool(data.get("found")), "answer": str(data.get("answer", "")).strip()}
     except Exception as e:
-        print(f"[RAG] LLM answer failed: {e}")
+        print(f"[RAG] LLM answer failed: {type(e).__name__}")
         return None
 
 

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Sparkles, ChevronDown, Check, X, Flame, Send, FileText, Loader2, Inbox, Search, RefreshCw } from 'lucide-react'
-import { api } from '../api/client'
+import { api, ApiError } from '../api/client'
 import type { DraftResponse, Email, RagSource } from '../types'
 import Masthead, { type View } from '../components/Masthead'
 import EmailItem from '../components/EmailItem'
@@ -41,9 +41,10 @@ const TONE_INSTRUCTIONS: Record<string, string> = {
 
 type DashboardProps = {
     onLogout?: () => void
+    account?: { mode: 'demo' | 'gmail' | null; email: string | null }
 }
 
-export default function Dashboard({ onLogout }: DashboardProps) {
+export default function Dashboard({ onLogout, account }: DashboardProps) {
     const [composeOpen, setComposeOpen] = useState(false)
     const [theme, setTheme] = useState<'light' | 'dark'>(() => {
         try {
@@ -126,6 +127,23 @@ export default function Dashboard({ onLogout }: DashboardProps) {
             api.logout().then(() => window.location.reload())
         }
     }
+
+    // Revoke Claro's Gmail access and delete everything stored for this account.
+    const handleDeleteAccount = async () => {
+        const ok = window.confirm(
+            'Delete your Claro account? This removes every email, draft and search index Claro stored for you ' +
+            "and revokes Claro's access to your Gmail. Your Gmail itself is not changed."
+        )
+        if (!ok) return
+        try {
+            await api.deleteAccount()
+        } finally {
+            handleLogoutAction()
+        }
+    }
+
+    // Auto-send says why it held a reply back (e.g. not a known contact); shown above the inbox.
+    const [autoSendNotice, setAutoSendNotice] = useState('')
 
 
     const fetchEmails = async (refresh = false) => {
@@ -259,7 +277,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
             const subject = email.subject.toLowerCase().startsWith('re:')
                 ? email.subject
                 : `Re: ${email.subject}`
-            await api.sendReply(toEmail, subject, draftText, email.threadId)
+            await api.sendReply(toEmail, subject, draftText, email.threadId, true)
             setSentEmailIds(prev => new Set(prev).add(email.id))
             setEmails(prev => prev.map(e =>
                 e.id === email.id && e.classification
@@ -267,7 +285,12 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                     : e
             ))
         } catch (e) {
-            console.error('Auto-send failed for', email.id, e)
+            // 409: the server's auto-send guards held it back; the draft stays for review.
+            if (e instanceof ApiError && e.status === 409) {
+                setAutoSendNotice(`Not sent automatically: "${email.subject}". ${e.message}`)
+            } else {
+                console.error('Auto-send failed for', email.id, e)
+            }
         }
     }
 
@@ -291,7 +314,8 @@ export default function Dashboard({ onLogout }: DashboardProps) {
         setAutoDraftingIds(prev => new Set(prev).add(email.id))
         try {
             const result = await api.generateDraft(
-                email.id, email.subject, email.sender, email.body, TONE_INSTRUCTIONS.formal
+                email.id, email.subject, email.sender, email.body, TONE_INSTRUCTIONS.formal,
+                autoSendEnabledRef.current,
             ) as DraftResponse
             setAutoDrafts(prev => ({ ...prev, [email.id]: result.reply_draft }))
             setDraftMeta(prev => ({ ...prev, [email.id]: { sources: result.sources ?? [], unsourced: result.unsourced ?? [] } }))
@@ -603,6 +627,8 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                 setView={setView}
                 onCompose={() => setComposeOpen(true)}
                 onLogout={handleLogoutAction}
+                onDeleteAccount={account?.mode === 'gmail' ? handleDeleteAccount : undefined}
+                accountLabel={account?.mode === 'gmail' ? (account.email ?? 'Gmail') : 'Demo mailbox'}
                 draftsCount={draftsCount}
                 correctionsCount={correctionsCount}
                 autoSendEnabled={autoSendEnabled}
@@ -650,6 +676,12 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                             <RefreshCw size={15} className="text-primary" />
                             Sync email
                         </button>
+                    </div>
+                )}
+                {autoSendNotice && (view === 'inbox' || view === 'priority') && (
+                    <div role="status" className="flex items-start justify-between gap-3 px-6 py-2.5 bg-warning-container text-on-warning-container border-b border-outline-variant shrink-0">
+                        <span className="font-body text-body-md">{autoSendNotice}</span>
+                        <button onClick={() => setAutoSendNotice('')} className="font-label text-label-md underline shrink-0">Dismiss</button>
                     </div>
                 )}
 
@@ -807,10 +839,11 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                                         <p className="font-mono text-mono-sm text-outline mt-0.5">{selected.date}</p>
                                     </div>
                                     <div className="flex-1 overflow-y-auto px-margin-desktop py-stack-lg">
-                                        <div
-                                            className="font-body-lg text-body-lg leading-relaxed text-on-surface-variant"
-                                            dangerouslySetInnerHTML={{ __html: selected.body || selected.snippet }}
-                                        />
+                                        {/* Plain text on purpose: email content is written by strangers and
+                                            must never run as HTML or script inside Claro. */}
+                                        <div className="font-body-lg text-body-lg leading-relaxed text-on-surface-variant whitespace-pre-wrap break-words">
+                                            {selected.body || selected.snippet}
+                                        </div>
                                         <AttachmentAsk key={selected.id} emailId={selected.id} />
                                     </div>
                                 </section>

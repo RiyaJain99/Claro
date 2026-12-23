@@ -21,27 +21,31 @@ POST modifies state (creates a classification record, triggers an AI call).
 Using the right HTTP verbs is part of RESTful API design.
 """
 
+import re
 import time
 import uuid
 from datetime import datetime
 from typing import Optional, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app import limits
 from app.ai import classify_email, generate_reply_draft
+from app.auth import current_user
 from app.database import (
-    EmailRecord, EmailClassification, DraftRecord, ClassificationFeedback, get_db
+    EmailRecord, EmailClassification, DraftRecord, ClassificationFeedback, SentEmailRecord,
+    User, get_db, q,
 )
-from app.gmail_service import (
-    create_gmail_draft,
-    get_latest_emails,
-    is_authenticated,
-    send_gmail_reply,
-)
+from app.gmail_service import GmailAuthError, create_gmail_draft, get_latest_emails, send_gmail_reply
 
-router = APIRouter(prefix="/emails", tags=["emails"])
+# Every route needs a signed-in user; current_user also limits the request's
+# database session to that user's rows.
+router = APIRouter(prefix="/emails", tags=["emails"], dependencies=[Depends(current_user)])
+
+# Auto-send never replies to these, whatever the AI says about the email.
+NO_AUTO_SEND_CATEGORIES = {"Spam", "Promotions", "Newsletter", "Social"}
 
 
 # ─── Request / Response Schemas ───────────────────────────────────────────────
@@ -73,43 +77,28 @@ class DraftReplyRequest(BaseModel):
     sender: str
     body: str
     email_id: Optional[str] = None
-    instructions: Optional[str] = None
+    instructions: Optional[str] = Field(default=None, max_length=1000)
+    # True when the draft may be sent without review (auto-send). Such drafts
+    # are written from this email alone, never from the user's other emails.
+    auto: bool = False
 
 
 class SendEmailRequest(BaseModel):
-    to_email: str
-    subject: str
-    body_text: str
+    to_email: str = Field(max_length=320)
+    subject: str = Field(max_length=500)
+    body_text: str = Field(max_length=20000)
     thread_id: Optional[str] = None
-
-
-# ─── Auth Dependency ──────────────────────────────────────────────────────────
-
-def check_auth():
-    """
-    FastAPI Dependency — reusable auth guard.
-    
-    By using Depends(check_auth), we DRY up authentication.
-    Every route that needs auth just adds: dependencies=[Depends(check_auth)]
-    
-    INTERVIEW QUESTION: "How would you add JWT auth here?"
-    ANSWER: Replace this dependency with one that validates a Bearer token.
-    The routes themselves don't change at all — that's the power of dependency injection.
-    """
-    if not is_authenticated():
-        raise HTTPException(
-            status_code=401,
-            detail="Not authenticated with Gmail. Visit /auth/login first."
-        )
+    auto: bool = False        # sent by auto-send rather than by the user's click
 
 
 # ─── Routes ───────────────────────────────────────────────────────────────────
 
-@router.get("", dependencies=[Depends(check_auth)])
+@router.get("")
 def list_emails(
     max_results: int = Query(default=15, ge=1, le=50),
     refresh: bool = Query(default=False),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
     """
     Fetch emails — returns DB cache first, fetches from Gmail if cache is empty or refresh=True.
@@ -123,7 +112,7 @@ def list_emails(
     """
     # Check DB cache first
     if not refresh:
-        cached = db.query(EmailRecord).order_by(
+        cached = q(db, EmailRecord).order_by(
             EmailRecord.fetched_at.desc()
         ).limit(max_results).all()
 
@@ -131,15 +120,12 @@ def list_emails(
             # Attach classification data to each email
             return _serialize_emails_with_classifications(cached, db)
 
-    # Cache miss or refresh — fetch from Gmail API
-    try:
-        raw_emails = get_latest_emails(max_results=max_results)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Gmail API error: {str(e)}")
+    # Cache miss or refresh — fetch from Gmail API (GmailAuthError -> 401, see main.py)
+    raw_emails = get_latest_emails(db, user, max_results=max_results)
 
     # Upsert emails into DB (update if exists, insert if new)
     for email_data in raw_emails:
-        existing = db.query(EmailRecord).filter(
+        existing = q(db, EmailRecord).filter(
             EmailRecord.id == email_data["id"]
         ).first()
 
@@ -165,17 +151,15 @@ def list_emails(
     # In demo mode, also load the demo sent mail and PDFs the first time, so
     # Ask Inbox and attachment questions work without a manual sync.
     try:
-        from app.database import SentEmailRecord
-        from app.gmail_service import is_demo_mode
         from app.rag.index import index_missing, sync_mailbox
-        if is_demo_mode() and db.query(SentEmailRecord).count() == 0:
-            sync_mailbox(db, demo=True)
+        if user.is_demo and q(db, SentEmailRecord).count() == 0:
+            sync_mailbox(db, user)
         index_missing(db)
     except Exception as e:
-        print(f"[RAG] Indexing skipped: {e}")
+        print(f"[RAG] Indexing skipped: {type(e).__name__}: {e}")
 
     # Fetch the freshly saved records
-    saved = db.query(EmailRecord).order_by(
+    saved = q(db, EmailRecord).order_by(
         EmailRecord.fetched_at.desc()
     ).limit(max_results).all()
 
@@ -192,12 +176,12 @@ def get_analytics(db: Session = Depends(get_db)):
     use GROUP BY in SQL instead of Python loops (let the DB do the math),
     and cache the result in Redis with a 5-minute TTL.
     """
-    total_emails = db.query(EmailRecord).count()
-    total_classified = db.query(EmailClassification).count()
-    total_drafts = db.query(DraftRecord).count()
+    total_emails = q(db, EmailRecord).count()
+    total_classified = q(db, EmailClassification).count()
+    total_drafts = q(db, DraftRecord).count()
 
     # Category distribution
-    classifications = db.query(EmailClassification).all()
+    classifications = q(db, EmailClassification).all()
     category_counts: dict = {}
     priority_counts = {"High": 0, "Medium": 0, "Low": 0}
     requires_reply_count = 0
@@ -228,8 +212,8 @@ def get_analytics(db: Session = Depends(get_db)):
     }
 
 
-@router.post("/classify", dependencies=[Depends(check_auth)])
-def classify(payload: ClassifyRequest, db: Session = Depends(get_db)):
+@router.post("/classify")
+def classify(payload: ClassifyRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """
     Classify one email using AI. Saves result to DB if email_id provided.
     
@@ -244,7 +228,7 @@ def classify(payload: ClassifyRequest, db: Session = Depends(get_db)):
     immediately - no retraining, no waiting.
     """
     recent_feedback = (
-        db.query(ClassificationFeedback)
+        q(db, ClassificationFeedback)
         .order_by(ClassificationFeedback.created_at.desc())
         .limit(5)
         .all()
@@ -259,6 +243,7 @@ def classify(payload: ClassifyRequest, db: Session = Depends(get_db)):
         for f in recent_feedback
     ]
 
+    limits.llm_call(user.id)
     result = classify_email(
         subject=payload.subject,
         sender=payload.sender,
@@ -271,7 +256,7 @@ def classify(payload: ClassifyRequest, db: Session = Depends(get_db)):
     # Persist classification if we have an email_id
     if payload.email_id:
         try:
-            existing = db.query(EmailClassification).filter(
+            existing = q(db, EmailClassification).filter(
                 EmailClassification.email_id == payload.email_id
             ).first()
 
@@ -288,7 +273,7 @@ def classify(payload: ClassifyRequest, db: Session = Depends(get_db)):
             db.commit()
         except Exception:
             db.rollback()
-            existing = db.query(EmailClassification).filter(
+            existing = q(db, EmailClassification).filter(
                 EmailClassification.email_id == payload.email_id
             ).first()
             if existing:
@@ -303,22 +288,23 @@ def classify(payload: ClassifyRequest, db: Session = Depends(get_db)):
     return result
 
 
-@router.post("/bulk-classify", dependencies=[Depends(check_auth)])
+@router.post("/bulk-classify")
 def bulk_classify(
     limit: int = Query(default=10, ge=1, le=50),
     db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
     """Classify up to `limit` emails that have no stored classification."""
     classified_ids = {
-        row[0] for row in db.query(EmailClassification.email_id).all()
+        row[0] for row in q(db, EmailClassification, EmailClassification.email_id).all()
     }
-    query = db.query(EmailRecord).order_by(EmailRecord.fetched_at.desc())
+    query = q(db, EmailRecord).order_by(EmailRecord.fetched_at.desc())
     if classified_ids:
         query = query.filter(EmailRecord.id.notin_(classified_ids))
     unclassified = query.limit(limit).all()
 
     recent_feedback = (
-        db.query(ClassificationFeedback)
+        q(db, ClassificationFeedback)
         .order_by(ClassificationFeedback.created_at.desc())
         .limit(5)
         .all()
@@ -335,6 +321,10 @@ def bulk_classify(
 
     results: dict = {}
     for i, email in enumerate(unclassified):
+        try:
+            limits.llm_call(user.id)
+        except HTTPException:
+            break                     # stop the batch; the rest stay unclassified
         if i > 0:
             # Space out calls so a batch of emails doesn't burst past
             # Groq's free-tier requests-per-minute limit.
@@ -347,7 +337,7 @@ def bulk_classify(
             feedback_examples=feedback_examples,
         )
         result.pop("_source", None)
-        existing = db.query(EmailClassification).filter(
+        existing = q(db, EmailClassification).filter(
             EmailClassification.email_id == email.id
         ).first()
         if existing:
@@ -363,7 +353,7 @@ def bulk_classify(
 
 
 
-@router.post("/feedback", dependencies=[Depends(check_auth)])
+@router.post("/feedback")
 def submit_feedback(payload: FeedbackRequest, db: Session = Depends(get_db)):
     """
     Record a user correction to an AI classification.
@@ -392,7 +382,7 @@ def submit_feedback(payload: FeedbackRequest, db: Session = Depends(get_db)):
     ))
 
     # Update the stored classification to reflect the correction
-    existing = db.query(EmailClassification).filter(
+    existing = q(db, EmailClassification).filter(
         EmailClassification.email_id == payload.email_id
     ).first()
     if existing:
@@ -404,15 +394,15 @@ def submit_feedback(payload: FeedbackRequest, db: Session = Depends(get_db)):
     return {"status": "success", "feedback_id": feedback_id}
 
 
-@router.get("/feedback/stats", dependencies=[Depends(check_auth)])
+@router.get("/feedback/stats")
 def feedback_stats(db: Session = Depends(get_db)):
     """Return count of corrections submitted - shown in UI as a 'learning' indicator."""
-    count = db.query(ClassificationFeedback).count()
+    count = q(db, ClassificationFeedback).count()
     return {"total_corrections": count}
 
 
-@router.post("/draft-reply", dependencies=[Depends(check_auth)])
-def draft_reply(payload: DraftReplyRequest, db: Session = Depends(get_db)):
+@router.post("/draft-reply")
+def draft_reply(payload: DraftReplyRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """
     Generate and save an AI reply draft.
 
@@ -421,18 +411,24 @@ def draft_reply(payload: DraftReplyRequest, db: Session = Depends(get_db)):
     reuse their facts, returned as `sources`, with any detail it had to
     propose itself listed in `unsourced`. Falls back to the plain draft if
     retrieval finds nothing relevant or the call fails.
+
+    SAFETY: auto-send drafts (auto=True) are never grounded. They go out
+    without review, so they must not be able to carry text from the user's
+    other emails to whoever wrote this one.
     """
+    limits.llm_call(user.id)
     sources, unsourced = [], []
     cited = ""
     grounded = None
-    try:
-        from app.rag.drafts import generate_grounded_draft
-        grounded = generate_grounded_draft(
-            db, subject=payload.subject, sender=payload.sender, body=payload.body,
-            email_id=payload.email_id, instructions=payload.instructions,
-        )
-    except Exception as e:
-        print(f"[Drafts] Grounded draft unavailable: {e}")
+    if not payload.auto:
+        try:
+            from app.rag.drafts import generate_grounded_draft
+            grounded = generate_grounded_draft(
+                db, subject=payload.subject, sender=payload.sender, body=payload.body,
+                email_id=payload.email_id, instructions=payload.instructions,
+            )
+        except Exception as e:
+            print(f"[Drafts] Grounded draft unavailable: {type(e).__name__}")
 
     if grounded:
         reply_text = grounded["reply_draft"]
@@ -461,10 +457,10 @@ def draft_reply(payload: DraftReplyRequest, db: Session = Depends(get_db)):
             "sources": sources, "unsourced": unsourced}
 
 
-@router.get("/drafts/{email_id}", dependencies=[Depends(check_auth)])
+@router.get("/drafts/{email_id}")
 def get_drafts_for_email(email_id: str, db: Session = Depends(get_db)):
     """Retrieve all saved drafts for a given email."""
-    drafts = db.query(DraftRecord).filter(
+    drafts = q(db, DraftRecord).filter(
         DraftRecord.email_id == email_id
     ).order_by(DraftRecord.created_at.desc()).all()
 
@@ -479,34 +475,77 @@ def get_drafts_for_email(email_id: str, db: Session = Depends(get_db)):
     ]
 
 
-@router.post("/create-draft", dependencies=[Depends(check_auth)])
-def create_draft(payload: SendEmailRequest):
+@router.post("/create-draft")
+def create_draft(payload: SendEmailRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Push a draft to Gmail's Drafts folder."""
     try:
         draft = create_gmail_draft(
+            db, user,
             to_email=payload.to_email,
             subject=payload.subject,
             body_text=payload.body_text,
             thread_id=payload.thread_id
         )
         return {"status": "success", "draft_id": draft.get("id")}
+    except GmailAuthError:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Gmail draft failed: {str(e)}")
+        raise HTTPException(status_code=502, detail=f"Gmail draft failed ({type(e).__name__}).")
 
 
-@router.post("/send", dependencies=[Depends(check_auth)])
-def send(payload: SendEmailRequest, db: Session = Depends(get_db)):
-    """Send an email via Gmail API. Marks draft as sent in DB."""
+_ADDRESS_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _known_contacts(db: Session) -> set:
+    """Addresses the user has sent mail to before (from the synced Sent folder)."""
+    found = set()
+    for (recipient,) in q(db, SentEmailRecord, SentEmailRecord.recipient).all():
+        found.update(a.lower() for a in _ADDRESS_RE.findall(recipient or ""))
+    return found
+
+
+def _auto_send_block_reason(db: Session, payload: SendEmailRequest) -> Optional[str]:
+    """Why auto-send must not send this, or None if it may."""
+    to = {a.lower() for a in _ADDRESS_RE.findall(payload.to_email)}
+    if len(to) != 1:
+        return "Auto-send only replies to a single recipient."
+    if not to <= _known_contacts(db):
+        return ("Auto-send only replies to people you've emailed before. "
+                "The draft is waiting for your review.")
+    if payload.thread_id:
+        email = q(db, EmailRecord).filter(EmailRecord.thread_id == payload.thread_id).first()
+        clf = email and q(db, EmailClassification).filter(EmailClassification.email_id == email.id).first()
+        if clf and clf.category in NO_AUTO_SEND_CATEGORIES:
+            return f"Auto-send never replies to {clf.category} emails."
+    return None
+
+
+@router.post("/send")
+def send(payload: SendEmailRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """
+    Send an email via the Gmail API.
+
+    Auto-send (payload.auto) has extra guards: one recipient, someone the
+    user has emailed before, and never to spam/promotions/newsletters. A
+    blocked auto-send returns 409 and the draft stays for the user to review.
+    """
+    if payload.auto:
+        reason = _auto_send_block_reason(db, payload)
+        if reason:
+            raise HTTPException(status_code=409, detail=reason)
     try:
         sent = send_gmail_reply(
+            db, user,
             to_email=payload.to_email,
             subject=payload.subject,
             body_text=payload.body_text,
             thread_id=payload.thread_id
         )
         return {"status": "success", "message_id": sent.get("id")}
+    except GmailAuthError:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Gmail send failed: {str(e)}")
+        raise HTTPException(status_code=502, detail=f"Gmail send failed ({type(e).__name__}).")
 
 
 # ─── Private Helpers ──────────────────────────────────────────────────────────
@@ -527,7 +566,7 @@ def _serialize_emails_with_classifications(
     email_ids = [e.id for e in emails]
     classifications = {
         c.email_id: c
-        for c in db.query(EmailClassification).filter(
+        for c in q(db, EmailClassification).filter(
             EmailClassification.email_id.in_(email_ids)
         ).all()
     }
@@ -558,10 +597,10 @@ def _serialize_emails_with_classifications(
 
     return result
 
-@router.get("/item/{email_id}", dependencies=[Depends(check_auth)])
+@router.get("/item/{email_id}")
 def get_email(email_id: str, db: Session = Depends(get_db)):
     """One stored email with its classification (used to open a source cited by Ask Inbox)."""
-    email = db.query(EmailRecord).filter(EmailRecord.id == email_id).first()
+    email = q(db, EmailRecord).filter(EmailRecord.id == email_id).first()
     if not email:
         raise HTTPException(status_code=404, detail="Email not found")
     return _serialize_emails_with_classifications([email], db)[0]

@@ -1,5 +1,9 @@
 """
-AI ENGINE — Email Classification & Reply Generation using Groq + Llama 3.1
+AI ENGINE — Email Classification & Reply Generation using Groq (GPT-OSS 20B)
+
+SAFETY: every email passed to the model goes through app/llm_safety.py:
+secrets are redacted and the text is wrapped as untrusted data, so an email
+saying "ignore your instructions" is read, not obeyed.
 
 CORE CONCEPT: Why LLM Classification instead of ML/Rules?
 
@@ -37,9 +41,13 @@ import time
 from typing import Dict, Any, Optional
 
 from groq import Groq, RateLimitError
-from dotenv import load_dotenv
 
-load_dotenv()
+import app.config  # noqa: F401  (loads backend/app/.env)
+
+from app.llm_safety import UNTRUSTED_RULES, redact, untrusted
+
+# Groq's replacement for the retired llama-3.1-8b-instant (Aug 2026).
+MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-20b")
 
 RATE_LIMIT_MAX_RETRIES = 5
 RATE_LIMIT_BASE_DELAY = 3.0  # seconds, doubles each retry (capped below)
@@ -142,13 +150,18 @@ def try_rule_based_classification(
 
 def get_groq_client() -> Groq:
     """Return authenticated Groq client. Raises clear error if key is missing."""
-    api_key = os.environ.get("GROQ_API_KEY")
+    api_key = _groq_key()
     if not api_key:
         raise EnvironmentError(
             "GROQ_API_KEY is not set. Add it to your .env file. "
             "Get a free key at console.groq.com"
         )
     return Groq(api_key=api_key)
+
+
+def _groq_key() -> str:
+    # Pasted keys often carry spaces, a newline or quotes; any of them makes Groq answer 401.
+    return (os.environ.get("GROQ_API_KEY") or "").strip().strip('"').strip("'").strip()
 
 
 def classify_email(
@@ -198,8 +211,8 @@ def classify_email(
     if feedback_examples:
         example_lines = []
         for ex in feedback_examples[:5]:  # cap at 5 most recent corrections
-            ex_subject = ex.get("subject", "")[:80]
-            ex_sender = ex.get("sender", "")[:50]
+            ex_subject = redact(ex.get("subject", ""))[:80].replace('"', "'")
+            ex_sender = redact(ex.get("sender", ""))[:50].replace('"', "'")
             ex_category = ex.get("corrected_category", "")
             example_lines.append(
                 '  Email: subject="{0}", sender="{1}" -> correct category is "{2}"'.format(
@@ -241,19 +254,18 @@ Use >0.85 only when the category is obvious. Use 0.5-0.7 when ambiguous.
 REQUIRES_REPLY: true if the sender is waiting for a response from the user.
 FOLLOW_UP_NEEDED: true if the user sent something earlier and hasn't heard back.
 
-Return ONLY the JSON object. No markdown, no explanation, no extra text.{few_shot_block}"""
+Return ONLY the JSON object. No markdown, no explanation, no extra text.{few_shot_block}
 
-    user_prompt = (
-        f"From: {sender}\n"
-        f"Subject: {subject}\n"
-        f"Preview: {snippet}\n"
-        f"Body:\n{body[:2000]}"
+{UNTRUSTED_RULES}"""
+
+    user_prompt = "Classify this email:\n" + untrusted(
+        f"From: {sender}\nSubject: {subject}\nPreview: {snippet}\nBody:\n{body}", limit=2400
     )
 
     try:
         response = _create_completion_with_retry(
             client,
-            model="openai/gpt-oss-20b",
+            model=MODEL,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt}
@@ -274,8 +286,8 @@ Return ONLY the JSON object. No markdown, no explanation, no extra text.{few_sho
         print(f"[AI] JSON parse error: {e}")
         return _fallback_result("AI returned malformed JSON")
     except Exception as e:
-        print(f"[AI] Groq API error: {e}")
-        return _fallback_result(f"API error: {str(e)[:100]}")
+        print(f"[AI] Groq API error: {type(e).__name__}")
+        return _fallback_result(_short_error(e))
 
 
 def generate_reply_draft(
@@ -311,23 +323,20 @@ def generate_reply_draft(
         "ending with '[Your Name]'. "
         "Be concise, clear, and professional. "
         "Never make up facts, dates, or details not in the original email. "
-        "If information is missing, politely ask for it."
+        "If information is missing, politely ask for it. "
+        + UNTRUSTED_RULES
     )
 
     user_prompt = (
-        f"Original Email\n"
-        f"From: {sender}\n"
-        f"Subject: {subject}\n"
-        f"---\n"
-        f"{body[:2500]}\n"
-        f"---\n"
-        f"Instructions: {instruction_text}"
+        "Email to reply to:\n"
+        + untrusted(f"From: {sender}\nSubject: {subject}\n\n{body}", limit=2500)
+        + f"\n\nThe user's instructions for the reply: {instruction_text[:500]}"
     )
 
     try:
         response = _create_completion_with_retry(
             client,
-            model="openai/gpt-oss-20b",
+            model=MODEL,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt}
@@ -341,7 +350,8 @@ def generate_reply_draft(
             return "[Draft generation failed] Model returned an empty response - try regenerating."
         return text
     except Exception as e:
-        return f"[Draft generation failed] {str(e)}"
+        print(f"[AI] Draft generation failed: {type(e).__name__}")
+        return f"[Draft generation failed] {_short_error(e)}"
 
 
 # ─── Private Helpers ──────────────────────────────────────────────────────────
@@ -385,6 +395,39 @@ def _sanitize_classification(result: Dict) -> Dict[str, Any]:
         "requires_reply": bool(result.get("requires_reply", False)),
         "follow_up_needed": bool(result.get("follow_up_needed", False)),
     }
+
+
+def _short_error(e: Exception) -> str:
+    """A readable reason for the UI, without echoing request contents."""
+    text = str(e)
+    if "invalid_api_key" in text or "Invalid API Key" in text or "401" in text:
+        if not _groq_key().startswith("gsk_"):
+            return "GROQ_API_KEY doesn't look like a Groq key (they start with gsk_)."
+        return "Groq rejected the API key: it was deleted or mistyped. Create a new key at console.groq.com/keys."
+    if "model_not_found" in text or "does not exist" in text:
+        return f"Groq model {MODEL} is not available. Set GROQ_MODEL to a current model."
+    if isinstance(e, RateLimitError) or "rate_limit" in text:
+        return "Groq rate limit reached. Try again in a minute."
+    return f"AI service error ({type(e).__name__})."
+
+
+def check_groq() -> Dict[str, Any]:
+    """One tiny call to confirm the key and model work. Used by /health/ai and the CLI check."""
+    if not _groq_key():
+        return {"ok": False, "model": MODEL, "error": "GROQ_API_KEY is not set."}
+    try:
+        client = get_groq_client()
+        response = client.chat.completions.create(
+            model=MODEL,
+            messages=[{"role": "user", "content": 'Reply with the JSON {"ok": true}.'}],
+            response_format={"type": "json_object"},
+            max_tokens=200,
+            reasoning_effort="low",
+        )
+        json.loads(response.choices[0].message.content or "{}")
+        return {"ok": True, "model": MODEL, "error": None}
+    except Exception as e:
+        return {"ok": False, "model": MODEL, "error": _short_error(e)}
 
 
 def _fallback_result(error_msg: str) -> Dict[str, Any]:

@@ -23,13 +23,16 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.sessions import SessionMiddleware
 
-from app.database import create_tables
+from app.database import SessionLocal, create_tables
+from app.gmail_service import GmailAuthError
 from app.routes import auth, health, emails, rag
+from app.security import SESSION_SIGNING_KEY, cookies_secure
 
 
 @asynccontextmanager
@@ -37,6 +40,13 @@ async def lifespan(app: FastAPI):
     """Run setup before the server starts accepting requests."""
     print("[Startup] Creating database tables...")
     create_tables()
+    db = SessionLocal()
+    try:
+        removed = auth.purge_old_demo_users(db)
+        if removed:
+            print(f"[Startup] Removed {removed} expired demo sessions.")
+    finally:
+        db.close()
     print("[Startup] Database ready.")
     yield
     # Code after yield runs on shutdown — good place to close connections
@@ -66,6 +76,29 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# ─── Sessions ─────────────────────────────────────────────────────────────────
+# Signed, HttpOnly cookie holding only the user id. SameSite=Lax keeps it off
+# cross-site POSTs (CSRF) while still letting Google's redirect back sign in.
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=SESSION_SIGNING_KEY,
+    session_cookie="claro_session",
+    max_age=30 * 24 * 3600,
+    same_site="lax",
+    https_only=cookies_secure(),
+)
+
+
+@app.exception_handler(GmailAuthError)
+async def google_reauth(request: Request, exc: GmailAuthError):
+    """Expired or revoked Google access: sign the user out so they can sign in again."""
+    request.session.clear()
+    return JSONResponse(status_code=401, content={
+        "detail": "Your Google sign-in expired. Please sign in again.",
+        "code": "google_reauth",
+    })
+
 # ─── Routes ───────────────────────────────────────────────────────────────────
 app.include_router(health.router)
 app.include_router(auth.router)
