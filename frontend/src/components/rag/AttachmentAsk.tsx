@@ -60,14 +60,14 @@ export default function AttachmentAsk({ emailId }: { emailId: string }) {
                 >
                     <div className="flex items-center gap-2 min-w-0">
                         <FileText size={20} className="text-error shrink-0" />
-                        <span className="font-body-md text-[15px] font-semibold text-on-surface truncate">{a.filename}</span>
-                        <span className="font-label-md text-label-md text-secondary tabular-nums shrink-0">
+                        <span className="font-title text-title-md text-on-surface truncate">{a.filename}</span>
+                        <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums shrink-0">
                             {a.pages} page{a.pages === 1 ? '' : 's'}
                             {a.size_bytes > 0 && ` · ${formatBytes(a.size_bytes)}`}
                         </span>
                     </div>
                     {a.searchable && (
-                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-50 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-200 font-label-sm text-label-sm">
+                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-success-container text-on-success-container font-label text-label-sm">
                             <CheckCircle2 size={12} /> Searchable
                         </span>
                     )}
@@ -75,19 +75,19 @@ export default function AttachmentAsk({ emailId }: { emailId: string }) {
             ))}
 
             <form onSubmit={ask} className="flex flex-col gap-2">
-                <label htmlFor={`${prefix}-q`} className="font-label-md text-label-md font-semibold text-on-surface">{label}</label>
+                <label htmlFor={`${prefix}-q`} className="font-label text-label-md text-on-surface">{label}</label>
                 <div className="flex flex-col sm:flex-row gap-2">
                     <input
                         id={`${prefix}-q`}
                         value={question}
                         onChange={e => setQuestion(e.target.value)}
                         placeholder="e.g. What has to be finalised before Monday?"
-                        className="flex-1 min-w-0 h-11 px-4 rounded-lg border border-outline-variant bg-surface-container-lowest font-body-md text-body-md text-on-surface outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                        className="flex-1 min-w-0 h-11 px-4 rounded-md border border-outline-variant bg-surface-container-lowest font-body-md text-body-md text-on-surface outline-none focus:border-primary focus:ring-1 focus:ring-primary"
                     />
                     <button
                         type="submit"
                         disabled={asking || question.trim().length < 2}
-                        className="h-11 px-6 rounded-lg bg-primary text-on-primary font-label-md text-[14px] font-semibold hover:bg-primary-container transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-2"
+                        className="h-11 px-6 rounded-md bg-primary text-on-primary font-label text-label-lg hover:bg-primary-container transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-2"
                     >
                         {asking && <Loader2 size={14} className="animate-spin" />}
                         Ask
@@ -100,9 +100,9 @@ export default function AttachmentAsk({ emailId }: { emailId: string }) {
             {result && !asking && (
                 <article className="bg-surface-container-lowest border border-outline-variant rounded-lg p-5 flex flex-col gap-4">
                     <header className="flex items-center justify-between gap-4 border-b border-outline-variant pb-3">
-                        <span className="font-label-md text-label-md font-bold uppercase tracking-[0.08em] text-primary">Answer</span>
+                        <span className="font-mono text-mono-sm uppercase tracking-wider text-primary">Answer</span>
                         {result.found && result.sources.length > 0 && (
-                            <span className="font-label-md text-label-md text-secondary">{builtFrom(result.sources)}</span>
+                            <span className="font-mono text-mono-sm text-on-surface-variant">{builtFrom(result.sources)}</span>
                         )}
                     </header>
 
@@ -114,13 +114,13 @@ export default function AttachmentAsk({ emailId }: { emailId: string }) {
                                 <div
                                     key={s.n}
                                     id={`${prefix}-${s.n}`}
-                                    className="bg-surface-container-low border border-outline-variant rounded-lg p-3.5 flex items-start gap-2.5 scroll-mt-24"
+                                    className="bg-surface-container-low border border-outline-variant rounded-md p-3.5 flex items-start gap-2.5 scroll-mt-24"
                                 >
-                                    <span className="shrink-0 min-w-[26px] h-[26px] px-1.5 rounded-md bg-primary/10 text-primary font-label-md text-label-md font-bold tabular-nums flex items-center justify-center">
+                                    <span className="shrink-0 min-w-[26px] h-[26px] px-1.5 rounded-sm bg-secondary-container text-on-secondary-container font-mono text-mono-sm tabular-nums flex items-center justify-center">
                                         {s.n}
                                     </span>
                                     <div className="min-w-0 flex flex-col gap-1">
-                                        <span className="font-body-md text-[15px] leading-[22px] font-semibold text-on-surface">{sourceTitle(s)}</span>
+                                        <span className="font-title text-title-md text-on-surface">{sourceTitle(s)}</span>
                                         <span className="font-body-md text-body-md text-on-surface-variant">
                                             “{excerpt(s.snippet, s.highlights, 70)}”
                                         </span>

@@ -113,7 +113,7 @@ export default function Landing() {
                         <div className="flex flex-col gap-stack-sm">
                             <h1 className="font-display-lg text-display-lg text-on-surface">
                                 Your inbox, <br />
-                                <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary to-[#7b8cf6]">finally clear.</span>
+                                <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary to-[#5E9C79]">finally clear.</span>
                             </h1>
                             <p className="font-body-lg text-body-lg text-on-surface-variant mt-4 max-w-lg">
                                 Claro connects to Gmail and uses AI to classify, summarize, and draft replies — so you focus on what actually matters.

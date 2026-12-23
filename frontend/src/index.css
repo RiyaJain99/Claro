@@ -10,68 +10,85 @@
  * needed. Dark values reuse M3's own "fixed"/"container" role tokens
  * (e.g. primary-fixed-dim as the dark-mode primary) for sensible contrast.
  */
+/*
+ * Colour tokens from the Stitch design (deep green editorial palette), as
+ * R G B triples consumed via rgb(var(--c-x) / <alpha-value>) in
+ * tailwind.config.js, so every bg-/text- utility follows the .dark class.
+ */
 :root {
-	--c-primary: 4 37 190;
+	--c-primary: 0 66 41;
 	--c-on-primary: 255 255 255;
-	--c-primary-container: 46 68 212;
-	--c-on-primary-container: 196 201 255;
-	--c-secondary: 80 95 118;
-	--c-secondary-container: 208 225 251;
-	--c-on-secondary-container: 84 100 122;
-	--c-tertiary: 60 64 66;
-	--c-tertiary-container: 84 87 89;
-	--c-on-tertiary-container: 202 205 207;
+	--c-primary-container: 22 91 61;
+	--c-on-primary-container: 226 247 235;
+	--c-secondary: 75 100 85;
+	--c-secondary-container: 216 237 224;
+	--c-on-secondary-container: 30 53 40;
+	--c-tertiary: 97 38 41;
+	--c-tertiary-container: 247 217 218;
+	--c-on-tertiary-container: 74 24 27;
 	--c-error: 186 26 26;
 	--c-error-container: 255 218 214;
 	--c-on-error-container: 147 0 10;
-	--c-background: 250 248 255;
-	--c-on-background: 19 27 46;
-	--c-surface: 250 248 255;
-	--c-surface-bright: 250 248 255;
-	--c-on-surface: 19 27 46;
-	--c-on-surface-variant: 68 70 85;
+	--c-background: 248 250 245;
+	--c-on-background: 25 28 26;
+	--c-surface: 248 250 245;
+	--c-surface-bright: 255 255 255;
+	--c-on-surface: 25 28 26;
+	--c-on-surface-variant: 64 73 66;
 	--c-surface-container-lowest: 255 255 255;
-	--c-surface-container-low: 242 243 255;
-	--c-surface-container: 234 237 255;
-	--c-surface-container-high: 226 231 255;
-	--c-surface-container-highest: 218 226 253;
-	--c-outline: 117 118 134;
-	--c-outline-variant: 197 197 215;
+	--c-surface-container-low: 242 244 239;
+	--c-surface-container: 236 239 234;
+	--c-surface-container-high: 230 233 228;
+	--c-surface-container-highest: 224 227 222;
+	--c-outline: 112 121 114;
+	--c-outline-variant: 191 201 192;
+	--c-warning: 180 83 9;
+	--c-warning-container: 254 243 199;
+	--c-on-warning-container: 120 53 15;
+	--c-success: 21 128 61;
+	--c-success-container: 220 252 231;
+	--c-on-success-container: 20 83 45;
 }
 
 .dark {
-	--c-primary: 188 195 255;
-	--c-on-primary: 10 17 64;
-	--c-primary-container: 22 48 196;
-	--c-on-primary-container: 223 224 255;
-	--c-secondary: 183 200 225;
-	--c-secondary-container: 56 72 93;
-	--c-on-secondary-container: 211 228 254;
-	--c-tertiary: 196 199 201;
-	--c-tertiary-container: 68 71 73;
-	--c-on-tertiary-container: 224 227 229;
+	--c-primary: 146 213 174;
+	--c-on-primary: 0 56 34;
+	--c-primary-container: 22 91 61;
+	--c-on-primary-container: 226 247 235;
+	--c-secondary: 178 205 187;
+	--c-secondary-container: 52 76 62;
+	--c-on-secondary-container: 216 237 224;
+	--c-tertiary: 255 179 180;
+	--c-tertiary-container: 125 60 63;
+	--c-on-tertiary-container: 255 218 217;
 	--c-error: 255 180 171;
 	--c-error-container: 147 0 10;
 	--c-on-error-container: 255 218 214;
-	--c-background: 15 20 36;
-	--c-on-background: 238 240 255;
-	--c-surface: 15 20 36;
-	--c-surface-bright: 26 32 54;
-	--c-on-surface: 238 240 255;
-	--c-on-surface-variant: 199 201 219;
-	--c-surface-container-lowest: 26 32 54;
-	--c-surface-container-low: 31 39 64;
-	--c-surface-container: 36 44 74;
-	--c-surface-container-high: 43 52 84;
-	--c-surface-container-highest: 50 60 96;
-	--c-outline: 139 141 163;
-	--c-outline-variant: 67 70 92;
+	--c-background: 17 20 18;
+	--c-on-background: 225 227 222;
+	--c-surface: 17 20 18;
+	--c-surface-bright: 25 28 26;
+	--c-on-surface: 225 227 222;
+	--c-on-surface-variant: 191 201 192;
+	--c-surface-container-lowest: 11 15 13;
+	--c-surface-container-low: 25 28 26;
+	--c-surface-container: 29 32 30;
+	--c-surface-container-high: 39 43 40;
+	--c-surface-container-highest: 50 54 51;
+	--c-outline: 137 147 139;
+	--c-outline-variant: 64 73 66;
+	--c-warning: 251 191 36;
+	--c-warning-container: 69 48 11;
+	--c-on-warning-container: 254 243 199;
+	--c-success: 74 222 128;
+	--c-success-container: 18 61 35;
+	--c-on-success-container: 220 252 231;
 }
 
 html, body, #root { height: 100%; }
 
 body {
-	font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial;
+	font-family: 'Lato', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial;
 	-webkit-font-smoothing: antialiased;
 	-moz-osx-font-smoothing: grayscale;
 	background-color: rgb(var(--c-background));
@@ -83,12 +100,12 @@ body {
 	100% { background-position: 200% 0; }
 }
 .skeleton-shimmer {
-	background: linear-gradient(90deg, #eaedff 25%, #dae2fd 50%, #eaedff 75%);
+	background: linear-gradient(90deg, #ECEFEA 25%, #E0E3DE 50%, #ECEFEA 75%);
 	background-size: 200% 100%;
 	animation: shimmer 1.6s ease-in-out infinite;
 }
 .dark .skeleton-shimmer {
-	background: linear-gradient(90deg, #283044 25%, #38485d 50%, #283044 75%);
+	background: linear-gradient(90deg, #1D201E 25%, #272B28 50%, #1D201E 75%);
 	background-size: 200% 100%;
 }
 

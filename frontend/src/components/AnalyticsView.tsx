@@ -15,9 +15,9 @@ type Props = {
 }
 
 const DONUT_COLORS = [
-    '#0425be', '#2e44d4', '#5a6cf0', '#8590f5',
-    '#375ea6', '#54647a', '#757686', '#a8adc4',
-    '#3c4042', '#6b6f72',
+    '#004229', '#165B3D', '#2F7A55', '#5E9C79',
+    '#8DBFA2', '#4B6455', '#707972', '#A9B4AB',
+    '#612629', '#9A5A5C',
 ]
 
 function GlassTooltip({ active, payload }: any) {
@@ -63,8 +63,8 @@ export default function AnalyticsView({
 
     const priorityData = [
         { name: 'High', value: high, color: '#ba1a1a' },
-        { name: 'Medium', value: medium, color: '#54647a' },
-        { name: 'Low', value: low, color: '#a8adc4' },
+        { name: 'Medium', value: medium, color: '#4B6455' },
+        { name: 'Low', value: low, color: '#A9B4AB' },
     ]
 
     const hasData = classified > 0
@@ -154,11 +154,11 @@ export default function AnalyticsView({
                                         type="category"
                                         dataKey="name"
                                         width={56}
-                                        tick={{ fill: '#505f76', fontSize: 11 }}
+                                        tick={{ fill: '#707972', fontSize: 11 }}
                                         axisLine={false}
                                         tickLine={false}
                                     />
-                                    <Tooltip content={<GlassTooltip />} cursor={{ fill: 'rgba(4,37,190,0.05)' }} />
+                                    <Tooltip content={<GlassTooltip />} cursor={{ fill: 'rgba(0,66,41,0.06)' }} />
                                     <Bar dataKey="value" radius={[0, 6, 6, 0]} barSize={22}>
                                         {priorityData.map((entry, i) => (
                                             <Cell key={i} fill={entry.color} />

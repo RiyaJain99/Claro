@@ -1,9 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
-import { Sparkles, ChevronDown, Check, X, Flame, Send, FileText, Loader2, Inbox } from 'lucide-react'
+import { Sparkles, ChevronDown, Check, X, Flame, Send, FileText, Loader2, Inbox, Search, RefreshCw } from 'lucide-react'
 import { api } from '../api/client'
 import type { DraftResponse, Email, RagSource } from '../types'
-import Sidebar from '../components/Sidebar'
-import TopBar from '../components/TopBar'
+import Masthead, { type View } from '../components/Masthead'
 import EmailItem from '../components/EmailItem'
 import ComposeModal from '../components/ComposeModal'
 import SendConfirmModal from '../components/SendConfirmModal'
@@ -39,7 +38,6 @@ const TONE_INSTRUCTIONS: Record<string, string> = {
     brief: 'Write a very brief reply under 60 words. Be direct and polite. Never invent facts.',
 }
 
-type View = 'inbox' | 'priority' | 'analytics' | 'drafts' | 'ask' | 'quality' | 'reply'
 
 type DashboardProps = {
     onLogout?: () => void
@@ -585,7 +583,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
     const listSource = view === 'priority' ? priorityEmails : emails
 
     return (
-        <div className="flex h-screen overflow-hidden bg-background text-on-background">
+        <div className="flex flex-col h-screen overflow-hidden bg-background text-on-background">
 
             <ComposeModal open={composeOpen} onClose={() => setComposeOpen(false)} onSent={() => fetchEmails(true)} />
 
@@ -600,7 +598,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                 onClose={() => setConfirmSendOpen(false)}
             />
 
-            <Sidebar
+            <Masthead
                 view={view}
                 setView={setView}
                 onCompose={() => setComposeOpen(true)}
@@ -609,21 +607,51 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                 correctionsCount={correctionsCount}
                 autoSendEnabled={autoSendEnabled}
                 onToggleAutoSend={toggleAutoSend}
+                unclassifiedCount={unclassifiedCount}
+                onClassifyUnclassified={handleBulkClassify}
+                classifying={bulkClassifying}
+                onToggleTheme={toggleTheme}
+                theme={theme}
             />
 
-            <main className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden bg-background">
-                <TopBar
-                    search={search}
-                    setSearch={setSearch}
-                    onRefresh={() => fetchEmails(true)}
-                    view={view}
-                    setView={setView}
-                    unclassifiedCount={unclassifiedCount}
-                    onClassifyUnclassified={handleBulkClassify}
-                    classifying={bulkClassifying}
-                    onToggleTheme={toggleTheme}
-                    theme={theme}
-                />
+            <main className="flex-1 flex flex-col min-w-0 overflow-hidden bg-background">
+                {(view === 'inbox' || view === 'priority') && (
+                    // Inbox toolbar: search, Priority / Recent, sync.
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-b border-outline-variant bg-surface shrink-0">
+                        <div className="flex flex-wrap items-center gap-3">
+                            <div className="relative w-72">
+                                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-outline" />
+                                <input
+                                    value={search}
+                                    onChange={e => setSearch(e.target.value)}
+                                    aria-label="Search emails"
+                                    placeholder="Search emails, sender, subject…"
+                                    className="w-full pl-9 pr-3 py-2 rounded-md bg-surface-container-lowest border border-outline-variant font-body text-body-md text-on-surface focus:border-primary focus:ring-1 focus:ring-primary outline-none"
+                                />
+                            </div>
+                            <div role="tablist" aria-label="Inbox order" className="flex items-center gap-1 bg-surface-container-low p-1 rounded-lg border border-outline-variant">
+                                {([['priority', 'Priority'], ['inbox', 'Recent']] as const).map(([key, label]) => (
+                                    <button
+                                        key={key}
+                                        role="tab"
+                                        aria-selected={view === key}
+                                        onClick={() => setView(key)}
+                                        className={`px-4 py-1 rounded-md font-label text-label-md transition-colors duration-state-change ${view === key ? 'bg-primary text-on-primary' : 'text-on-surface-variant hover:text-on-surface'}`}
+                                    >
+                                        {label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        <button
+                            onClick={() => fetchEmails(true)}
+                            className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-surface-container-lowest border border-outline-variant text-on-surface font-label text-label-lg hover:bg-surface-container-low transition-colors duration-state-change"
+                        >
+                            <RefreshCw size={15} className="text-primary" />
+                            Sync email
+                        </button>
+                    </div>
+                )}
 
                 {view === 'reply' && replyTarget ? (
                     <ReplyDraftView
@@ -774,9 +802,9 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                                 {/* Email Body */}
                                 <section className="flex-1 flex flex-col overflow-hidden bg-background email-body">
                                     <div className="p-margin-desktop border-b border-outline-variant bg-surface flex-shrink-0">
-                                        <h1 className="font-headline-md text-headline-md text-on-surface mb-2">{selected.subject}</h1>
-                                        <p className="font-body-md text-body-md text-secondary">{selected.sender}</p>
-                                        <p className="font-label-sm text-label-sm text-outline">{selected.date}</p>
+                                        <h1 className="font-headline text-headline-lg text-on-surface text-balance mb-2">{selected.subject}</h1>
+                                        <p className="font-mono text-mono-md text-on-surface-variant">{selected.sender}</p>
+                                        <p className="font-mono text-mono-sm text-outline mt-0.5">{selected.date}</p>
                                     </div>
                                     <div className="flex-1 overflow-y-auto px-margin-desktop py-stack-lg">
                                         <div

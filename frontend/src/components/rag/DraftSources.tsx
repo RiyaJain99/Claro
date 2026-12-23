@@ -31,10 +31,10 @@ export default function DraftSources({ draft, sources, unsourced }: Props) {
                 </>
             )}
             {stillPresent.map(u => (
-                <span key={u} className="flex items-start gap-1.5 text-[#854D0E] dark:text-amber-300">
+                <span key={u} className="flex items-start gap-1.5 text-on-warning-container">
                     <AlertTriangle size={13} className="mt-0.5 shrink-0" />
                     <span>
-                        <mark className="bg-amber-200/80 dark:bg-amber-300/30 text-inherit rounded-sm px-0.5">{u}</mark>{' '}
+                        <mark className="bg-warning-container text-on-warning-container rounded-sm px-0.5">{u}</mark>{' '}
                         has no source in your inbox. Check it before sending.
                     </span>
                 </span>

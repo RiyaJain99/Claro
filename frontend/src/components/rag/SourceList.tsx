@@ -21,15 +21,15 @@ export default function SourceList({ sources, onOpenEmail, idPrefix = 'src' }: P
                 const canOpen = !!onOpenEmail && s.source_type !== 'sent'
                 const body = (
                     <div className="flex items-start gap-4">
-                        <span className="shrink-0 min-w-[26px] h-[26px] px-1.5 rounded-md bg-primary/10 text-primary font-label-md text-label-md font-bold tabular-nums flex items-center justify-center">
+                        <span className="shrink-0 min-w-[26px] h-[26px] px-1.5 rounded-sm bg-secondary-container text-on-secondary-container font-mono text-mono-sm tabular-nums flex items-center justify-center">
                             {s.n}
                         </span>
                         <div className="flex-1 min-w-0 flex flex-col gap-1">
-                            <div className="flex items-baseline justify-between gap-4 font-label-md text-label-md text-secondary">
+                            <div className="flex items-baseline justify-between gap-4 font-mono text-mono-md text-on-surface-variant">
                                 <span className="truncate">{s.sender}</span>
-                                <span className="shrink-0 tabular-nums">{shortDate(s.date)}</span>
+                                <span className="shrink-0 tabular-nums font-mono text-mono-sm">{shortDate(s.date)}</span>
                             </div>
-                            <h4 className="font-body-md text-[15px] leading-[22px] font-semibold text-on-surface flex items-center gap-1.5 min-w-0">
+                            <h4 className="font-title text-title-md text-on-surface flex items-center gap-1.5 min-w-0">
                                 {s.source_type === 'attachment' && <FileText size={15} className="text-error shrink-0" />}
                                 {s.source_type === 'sent' && <Send size={14} className="text-primary shrink-0" />}
                                 <span className="truncate">{sourceLabel(s)}</span>
@@ -38,7 +38,7 @@ export default function SourceList({ sources, onOpenEmail, idPrefix = 'src' }: P
                                 <HighlightedText text={excerpt(s.snippet, s.highlights)} highlights={s.highlights} />
                             </p>
                             {canOpen && (
-                                <span className="mt-1 inline-flex items-center gap-1 font-label-md text-label-md font-semibold text-primary">
+                                <span className="mt-1 inline-flex items-center gap-1 font-label text-label-md text-primary">
                                     Open email <ArrowRight size={14} />
                                 </span>
                             )}

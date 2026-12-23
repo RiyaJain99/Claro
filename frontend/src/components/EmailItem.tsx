@@ -1,5 +1,6 @@
 import { Reply } from 'lucide-react'
 import type { Email } from '../types'
+import { shortDate } from './rag/utils'
 
 type Props = {
   email: Email
@@ -43,16 +44,16 @@ export default function EmailItem({ email, selected, isClassifying, hasDraft, on
       <div className="flex-1 min-w-0">
         <div className="flex justify-between items-start mb-0.5">
           <span className="flex items-center gap-1.5 min-w-0">
-            <span className="font-label-md text-label-md font-bold text-on-surface truncate max-w-[130px]">{sender}</span>
+            <span className="font-label-md text-label-md font-bold text-on-surface truncate max-w-[170px]">{sender}</span>
             {hasDraft && (
               <span title="Reply draft ready" className="shrink-0 text-primary">
                 <Reply size={11} />
               </span>
             )}
           </span>
-          <span className="font-label-sm text-label-sm text-secondary shrink-0 ml-2">{email.date}</span>
+          <span className="font-mono text-mono-sm text-on-surface-variant shrink-0 ml-2">{shortDate(email.date)}</span>
         </div>
-        <p className="font-body-md text-body-md text-on-surface truncate mb-0.5 font-semibold">{email.subject}</p>
+        <p className="font-title text-title-md text-on-surface truncate mb-0.5">{email.subject}</p>
         <div className="flex items-center gap-2">
           <p className="font-body-md text-body-md text-secondary truncate flex-1">{email.snippet}</p>
           {isClassifying ? (
@@ -60,7 +61,7 @@ export default function EmailItem({ email, selected, isClassifying, hasDraft, on
               Analyzing…
             </span>
           ) : email.classification && (
-            <span className={`shrink-0 font-label-sm text-label-sm px-2 py-0.5 rounded ${PRIORITY_STYLE[email.classification.priority] ?? PRIORITY_STYLE.Low}`}>
+            <span className={`shrink-0 font-label text-label-sm px-2 py-0.5 rounded-sm ${PRIORITY_STYLE[email.classification.priority] ?? PRIORITY_STYLE.Low}`}>
               {email.classification.priority}
             </span>
           )}

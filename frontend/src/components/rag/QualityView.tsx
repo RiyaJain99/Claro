@@ -80,11 +80,11 @@ export default function QualityView({ onOpenEmail }: { onOpenEmail: (emailId: st
 
     return (
         <div className="flex-1 overflow-y-auto bg-background">
-            <div className="max-w-[1000px] mx-auto px-margin-desktop py-stack-lg flex flex-col gap-stack-lg">
+            <div className="max-w-5xl mx-auto px-6 py-8 flex flex-col gap-8">
                 {/* Page title */}
                 <section className="flex flex-wrap items-end justify-between gap-4 border-b border-outline-variant pb-6">
                     <div className="flex flex-col gap-1.5">
-                        <h1 className="font-headline-md text-[32px] leading-10 font-semibold tracking-[-0.02em] text-on-surface">Retrieval quality</h1>
+                        <h1 className="font-headline text-display-lg text-on-surface text-balance">Retrieval quality</h1>
                         <p className="font-body-lg text-body-lg text-on-surface-variant">
                             {results?.created_at
                                 ? `Last test run on ${setName} · ${runDate(results.created_at)}`
@@ -94,7 +94,7 @@ export default function QualityView({ onOpenEmail }: { onOpenEmail: (emailId: st
                     <button
                         onClick={run}
                         disabled={running}
-                        className="inline-flex items-center gap-2 h-10 px-4 rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface font-label-md text-[14px] font-semibold hover:bg-surface-container-low transition-colors disabled:opacity-50"
+                        className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-outline-variant bg-surface-container-lowest text-on-surface font-label text-label-lg hover:bg-surface-container-low transition-colors disabled:opacity-50"
                     >
                         {running ? <Loader2 size={16} className="animate-spin text-primary" /> : <Play size={16} className="text-primary" />}
                         {running ? 'Running…' : 'Run test set'}
@@ -115,16 +115,16 @@ export default function QualityView({ onOpenEmail }: { onOpenEmail: (emailId: st
                             key={t.label}
                             className={`h-full rounded-lg p-6 flex flex-col justify-between gap-2 ${t.strong ? 'bg-primary text-on-primary' : 'bg-surface-container-lowest border border-outline-variant'}`}
                         >
-                            <span className={`font-headline-md text-[36px] leading-[44px] font-semibold tracking-[-0.02em] tabular-nums ${t.strong ? '' : 'text-on-surface'}`}>
+                            <span className={`font-headline text-display-lg tabular-nums ${t.strong ? '' : 'text-on-surface'}`}>
                                 {t.value}
                             </span>
-                            <span className={`font-label-md text-label-md font-semibold ${t.strong ? 'opacity-90' : 'text-secondary'}`}>{t.label}</span>
+                            <span className={`font-label text-label-md ${t.strong ? '' : 'text-on-surface-variant'}`}>{t.label}</span>
                         </article>
                     ))}
                 </section>
 
                 {embedder && (
-                    <p className="font-label-md text-label-md text-secondary -mt-4">
+                    <p className="font-mono text-mono-sm text-on-surface-variant -mt-4">
                         Embeddings: {embedder} · Reranker: {(results?.reranker ?? status?.reranker) || 'off'}
                         {results?.answers_by ? ` · Answers: ${results.answers_by}` : ''}
                         {typeof results?.mrr === 'number' ? ` · MRR ${results.mrr.toFixed(2)}` : ''}
@@ -141,7 +141,7 @@ export default function QualityView({ onOpenEmail }: { onOpenEmail: (emailId: st
                 {rows.length > 0 && (
                     <section className="flex flex-col gap-4">
                         <div className="flex flex-wrap items-center justify-between gap-4">
-                            <h2 className="font-headline-sm text-headline-sm text-on-surface">Test questions</h2>
+                            <h2 className="font-title text-title-lg text-on-surface">Test questions</h2>
                             <div role="tablist" aria-label="Filter test results" className="flex items-center gap-1 bg-surface-container-low p-1 rounded-lg border border-outline-variant">
                                 {(['all', 'found', 'missed'] as Filter[]).map(f => (
                                     <button
@@ -149,7 +149,7 @@ export default function QualityView({ onOpenEmail }: { onOpenEmail: (emailId: st
                                         role="tab"
                                         aria-selected={filter === f}
                                         onClick={() => setFilter(f)}
-                                        className={`px-4 py-1 rounded-md font-label-md text-label-md font-semibold transition-colors ${filter === f ? 'bg-primary text-on-primary' : 'text-secondary hover:text-on-surface'}`}
+                                        className={`px-4 py-1 rounded-md font-label text-label-md transition-colors duration-state-change ${filter === f ? 'bg-primary text-on-primary' : 'text-on-surface-variant hover:text-on-surface'}`}
                                     >
                                         {f === 'all' ? 'All' : f === 'found' ? 'Found' : 'Missed'} ({counts[f]})
                                     </button>
@@ -161,9 +161,9 @@ export default function QualityView({ onOpenEmail }: { onOpenEmail: (emailId: st
                             <table className="w-full text-left border-collapse font-body-md text-body-md">
                                 <thead className="bg-surface-container-low border-b border-outline-variant">
                                     <tr>
-                                        <th scope="col" className="w-[46%] px-4 py-2.5 font-label-md text-label-md font-semibold text-secondary">Question</th>
-                                        <th scope="col" className="w-[32%] px-4 py-2.5 font-label-md text-label-md font-semibold text-secondary">Should find</th>
-                                        <th scope="col" className="w-[22%] px-4 py-2.5 font-label-md text-label-md font-semibold text-secondary text-right">Result</th>
+                                        <th scope="col" className="w-[46%] px-4 py-2.5 font-label text-label-md text-on-surface-variant">Question</th>
+                                        <th scope="col" className="w-[32%] px-4 py-2.5 font-label text-label-md text-on-surface-variant">Should find</th>
+                                        <th scope="col" className="w-[22%] px-4 py-2.5 font-label text-label-md text-on-surface-variant text-right">Result</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-outline-variant">
@@ -172,7 +172,7 @@ export default function QualityView({ onOpenEmail }: { onOpenEmail: (emailId: st
                                             <td className="px-4 py-3.5 text-on-surface">
                                                 <div>{r.question}</div>
                                                 {r.kind === 'answerable' && !r.rank && r.retrieved.length > 0 && (
-                                                    <div className="mt-1.5 font-label-md text-label-md text-secondary leading-5">
+                                                    <div className="mt-1.5 font-mono text-mono-sm text-on-surface-variant leading-5">
                                                         Found instead:{' '}
                                                         {r.retrieved.slice(0, 3).map((subject, k) => {
                                                             const id = r.retrieved_ids?.[k]
@@ -180,7 +180,7 @@ export default function QualityView({ onOpenEmail }: { onOpenEmail: (emailId: st
                                                                 <span key={k}>
                                                                     {k > 0 && ' · '}
                                                                     {id ? (
-                                                                        <button onClick={() => onOpenEmail(id)} className="text-primary font-semibold hover:underline">
+                                                                        <button onClick={() => onOpenEmail(id)} className="text-primary hover:underline">
                                                                             {subject || id}
                                                                         </button>
                                                                     ) : subject}
@@ -190,7 +190,7 @@ export default function QualityView({ onOpenEmail }: { onOpenEmail: (emailId: st
                                                     </div>
                                                 )}
                                                 {r.kind === 'not_found' && r.passed === false && r.answer && (
-                                                    <div className="mt-1.5 font-label-md text-label-md text-secondary leading-5">
+                                                    <div className="mt-1.5 font-mono text-mono-sm text-on-surface-variant leading-5">
                                                         It answered: “{r.answer.length > 140 ? `${r.answer.slice(0, 140)}…` : r.answer}”
                                                     </div>
                                                 )}
@@ -199,7 +199,7 @@ export default function QualityView({ onOpenEmail }: { onOpenEmail: (emailId: st
                                                 {r.kind === 'answerable' ? r.expected : 'Nothing (not in inbox)'}
                                             </td>
                                             <td className="px-4 py-3.5 text-right">
-                                                <span className={`inline-flex items-center px-2 py-1 rounded font-label-sm text-label-sm tabular-nums ${good ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-200' : 'bg-error-container text-on-error-container'}`}>
+                                                <span className={`inline-flex items-center px-2 py-1 rounded-sm font-label text-label-sm tabular-nums ${good ? 'bg-success-container text-on-success-container' : 'bg-error-container text-on-error-container'}`}>
                                                     {label}
                                                 </span>
                                             </td>

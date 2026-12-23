@@ -28,7 +28,7 @@ function DraftLine({ text, unsourced }: { text: string; unsourced: string[] }) {
                             key={i}
                             href={`#draft-src-${m[1]}`}
                             aria-label={`Source ${m[1]}`}
-                            className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 mx-0.5 rounded bg-primary/10 text-primary font-label-md text-label-md font-bold tabular-nums align-[2px] no-underline hover:bg-primary/20"
+                            className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 mx-0.5 rounded bg-secondary-container text-on-secondary-container font-mono text-mono-sm tabular-nums align-[2px] no-underline"
                         >
                             {m[1]}
                         </a>
@@ -36,7 +36,7 @@ function DraftLine({ text, unsourced }: { text: string; unsourced: string[] }) {
                 }
                 if (unsourced.some(u => u.toLowerCase() === part.toLowerCase())) {
                     return (
-                        <mark key={i} className="bg-amber-100 text-amber-900 dark:bg-amber-300/25 dark:text-amber-100 font-semibold rounded-sm px-1">
+                        <mark key={i} className="bg-warning-container text-on-warning-container font-bold rounded-sm px-1">
                             {part}
                         </mark>
                     )
@@ -109,16 +109,16 @@ export default function ReplyDraftView({ email, instructions, onUseDraft, onBack
 
     return (
         <div className="flex-1 overflow-y-auto bg-background">
-            <div className="max-w-[1080px] mx-auto px-margin-desktop py-stack-lg flex flex-col gap-stack-lg">
+            <div className="max-w-5xl mx-auto px-6 py-8 flex flex-col gap-8">
                 {/* Page title */}
                 <section className="flex flex-col gap-1.5 border-b border-outline-variant pb-6">
                     <button
                         onClick={onBack}
-                        className="self-start inline-flex items-center gap-1.5 font-label-md text-label-md font-semibold text-secondary hover:text-on-surface mb-2"
+                        className="self-start inline-flex items-center gap-1.5 font-label text-label-md text-on-surface-variant hover:text-on-surface mb-2"
                     >
                         <ArrowLeft size={14} /> Back to email
                     </button>
-                    <h1 className="font-headline-md text-[32px] leading-10 font-semibold tracking-[-0.02em] text-on-surface">Reply draft</h1>
+                    <h1 className="font-headline text-display-lg text-on-surface text-balance">Reply draft</h1>
                     <p className="font-body-lg text-body-lg text-on-surface-variant">
                         To {senderName(email.sender)} · {email.subject}
                     </p>
@@ -129,9 +129,9 @@ export default function ReplyDraftView({ email, instructions, onUseDraft, onBack
                     <section className="lg:col-span-7">
                         <article className="bg-surface-container-lowest border border-outline-variant rounded-lg p-6 flex flex-col gap-6">
                             <header className="flex items-center justify-between gap-4 border-b border-outline-variant pb-3">
-                                <span className="font-label-md text-label-md font-bold uppercase tracking-[0.08em] text-primary">Generated reply</span>
+                                <span className="font-mono text-mono-sm uppercase tracking-wider text-primary">Generated reply</span>
                                 {result && !loading && (
-                                    <span className="font-label-md text-label-md text-secondary tabular-nums">
+                                    <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
                                         {sources.length} citation{sources.length === 1 ? '' : 's'}
                                         {unsourced.length > 0 && ` · ${unsourced.length} unverified`}
                                     </span>
@@ -148,7 +148,7 @@ export default function ReplyDraftView({ email, instructions, onUseDraft, onBack
                             ) : error ? (
                                 <p className="font-body-md text-body-md text-error">{error}</p>
                             ) : (
-                                <div className="bg-surface-container-low border border-outline-variant rounded-lg p-6 flex flex-col gap-4 font-body-lg text-body-lg leading-[26px] text-on-surface">
+                                <div className="bg-surface-container-low border border-outline-variant rounded-md p-6 flex flex-col gap-4 font-body-lg text-body-lg leading-[26px] text-on-surface">
                                     <DraftBody text={cited} unsourced={unsourced} />
                                 </div>
                             )}
@@ -158,14 +158,14 @@ export default function ReplyDraftView({ email, instructions, onUseDraft, onBack
                                     <button
                                         onClick={() => result && onUseDraft(email, result)}
                                         disabled={!result || loading}
-                                        className="h-10 px-4 rounded-lg bg-primary text-on-primary font-label-md text-[14px] font-semibold hover:bg-primary-container transition-colors disabled:opacity-50"
+                                        className="h-10 px-4 rounded-md bg-primary text-on-primary font-label text-label-lg hover:bg-primary-container transition-colors disabled:opacity-50"
                                     >
                                         Use this draft
                                     </button>
                                     <button
                                         onClick={generate}
                                         disabled={loading}
-                                        className="h-10 px-4 rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface font-label-md text-[14px] font-semibold hover:bg-surface-container-low transition-colors disabled:opacity-50 inline-flex items-center gap-2"
+                                        className="h-10 px-4 rounded-md border border-outline-variant bg-surface-container-lowest text-on-surface font-label text-label-lg hover:bg-surface-container-low transition-colors disabled:opacity-50 inline-flex items-center gap-2"
                                     >
                                         {loading && result && <Loader2 size={14} className="animate-spin" />}
                                         Regenerate
@@ -183,7 +183,7 @@ export default function ReplyDraftView({ email, instructions, onUseDraft, onBack
                     {/* Where it came from */}
                     <aside className="lg:col-span-5 flex flex-col gap-4">
                         <div className="border-b border-outline-variant pb-1.5">
-                            <h2 className="font-headline-sm text-[15px] leading-[22px] font-semibold text-on-surface">Based on your emails</h2>
+                            <h2 className="font-title text-title-md text-on-surface">Based on your emails</h2>
                         </div>
 
                         {loading ? (
@@ -201,11 +201,11 @@ export default function ReplyDraftView({ email, instructions, onUseDraft, onBack
                                         id={`draft-src-${s.n}`}
                                         className={`flex items-start gap-2.5 scroll-mt-24 ${i < sources.length - 1 || unsourced.length ? 'pb-4 border-b border-outline-variant' : ''}`}
                                     >
-                                        <span className="shrink-0 min-w-[26px] h-[26px] px-1.5 rounded-md bg-primary/10 text-primary font-label-md text-label-md font-bold tabular-nums flex items-center justify-center">
+                                        <span className="shrink-0 min-w-[26px] h-[26px] px-1.5 rounded-sm bg-secondary-container text-on-secondary-container font-mono text-mono-sm tabular-nums flex items-center justify-center">
                                             {s.n}
                                         </span>
                                         <div className="min-w-0 flex flex-col gap-0.5">
-                                            <span className="font-body-md text-[15px] leading-[22px] font-semibold text-on-surface break-words">
+                                            <span className="font-title text-title-md text-on-surface break-words">
                                                 {sourceTitle(s)}{s.date ? `, ${shortDate(s.date)}` : ''}
                                             </span>
                                             <span className="font-body-md text-body-md text-on-surface-variant break-words">{s.subject}</span>
@@ -214,10 +214,10 @@ export default function ReplyDraftView({ email, instructions, onUseDraft, onBack
                                 ))}
 
                                 {unsourced.length > 0 && (
-                                    <div className="bg-amber-50 text-amber-900 dark:bg-amber-300/15 dark:text-amber-100 rounded-lg p-4 flex items-start gap-2.5">
+                                    <div className="bg-warning-container text-on-warning-container rounded-md p-4 flex items-start gap-2.5">
                                         <AlertTriangle size={18} className="shrink-0 mt-0.5" />
                                         <div className="flex flex-col gap-1">
-                                            <span className="font-label-md text-label-md font-bold">Verify before sending</span>
+                                            <span className="font-label text-label-md">Verify before sending</span>
                                             <p className="font-body-md text-body-md">
                                                 Highlighted text ({unsourced.map(u => `“${u}”`).join(', ')}) has no source in your
                                                 inbox, so check it before sending.

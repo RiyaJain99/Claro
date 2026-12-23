@@ -16,7 +16,7 @@ export default function CitedText({ text, idPrefix = 'src', className }: Props) 
                         key={i}
                         href={`#${idPrefix}-${m[1]}`}
                         aria-label={`Source ${m[1]}`}
-                        className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1 mx-0.5 rounded-md bg-primary/10 text-primary font-label-md text-label-md font-bold no-underline align-[2px] hover:bg-primary/20"
+                        className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1 mx-0.5 rounded-sm bg-secondary-container text-on-secondary-container font-mono text-mono-sm no-underline align-[2px]"
                     >
                         {m[1]}
                     </a>
@@ -35,7 +35,7 @@ export function HighlightedText({ text, highlights }: { text: string; highlights
         <>
             {text.split(re).map((part, i) =>
                 highlights.some(h => h.toLowerCase() === part.toLowerCase()) ? (
-                    <mark key={i} className="bg-amber-200/80 dark:bg-amber-300/30 text-inherit rounded-sm px-0.5">{part}</mark>
+                    <mark key={i} className="bg-warning-container text-on-warning-container rounded-sm px-1">{part}</mark>
                 ) : (
                     <span key={i}>{part}</span>
                 )

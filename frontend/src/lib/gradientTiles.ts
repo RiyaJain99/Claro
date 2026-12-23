@@ -6,12 +6,12 @@
  */
 
 const PAIRS: [string, string][] = [
-    ['#0425be', '#2e44d4'], // primary -> primary-container
-    ['#d0e1fb', '#2e44d4'], // secondary-container -> primary-container
-    ['#545759', '#cacdcf'], // tertiary-container -> on-tertiary-container
-    ['#2e44d4', '#d0e1fb'], // primary-container -> secondary-container
-    ['#eaedff', '#0425be'], // surface-container -> primary
-    ['#54647a', '#d0e1fb'], // on-secondary-container -> secondary-container
+    ['#004229', '#165B3D'], // primary -> primary-container
+    ['#D8EDE0', '#165B3D'], // secondary-container -> primary-container
+    ['#612629', '#F7D9DA'], // tertiary -> tertiary-container
+    ['#165B3D', '#D8EDE0'], // primary-container -> secondary-container
+    ['#ECEFEA', '#004229'], // surface-container -> primary
+    ['#4B6455', '#D8EDE0'], // secondary -> secondary-container
 ]
 
 function gradientTileSvg(from: string, to: string, angle: number): string {
