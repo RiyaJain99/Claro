@@ -124,6 +124,7 @@ def list_emails(
     raw_emails = get_latest_emails(db, user, max_results=max_results)
 
     # Upsert emails into DB (update if exists, insert if new)
+    changed: List[EmailRecord] = []
     for email_data in raw_emails:
         existing = q(db, EmailRecord).filter(
             EmailRecord.id == email_data["id"]
@@ -142,8 +143,15 @@ def list_emails(
             )
             db.add(record)
         else:
-            # Update snippet/body in case Gmail updated it
-            existing.snippet = email_data.get("snippet", existing.snippet)
+            # Refresh what Claro shows, in case Gmail (or Claro's parsing) changed it
+            body_changed = False
+            for field, key in (("snippet", "snippet"), ("body", "body"), ("sender", "sender")):
+                new_value = email_data.get(key)
+                if new_value and getattr(existing, field) != new_value:
+                    setattr(existing, field, new_value)
+                    body_changed = body_changed or field in ("body", "sender")
+            if body_changed:
+                changed.append(existing)
 
     db.commit()
 
@@ -154,6 +162,11 @@ def list_emails(
         from app.rag.index import index_missing, sync_mailbox
         if user.is_demo and q(db, SentEmailRecord).count() == 0:
             sync_mailbox(db, user)
+        if changed:
+            from app.rag.index import index_email
+            for record in changed:          # re-embed emails whose text changed
+                index_email(db, record)
+            db.commit()
         index_missing(db)
     except Exception as e:
         print(f"[RAG] Indexing skipped: {type(e).__name__}: {e}")

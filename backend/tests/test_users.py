@@ -244,3 +244,22 @@ def test_real_google_flow_works_behind_an_https_proxy(monkeypatch):
         assert sent["code"] == "real-code" and sent.get("code_verifier")
         assert sent["token_url"] == "https://oauth2.googleapis.com/token"
         c.post("/auth/delete-account")
+
+
+def test_sync_updates_emails_already_saved(monkeypatch):
+    """Emails saved before a parsing fix get the new text when the user clicks Sync."""
+    import app.routes.emails as emails_routes
+    from app.database import EmailRecord, q
+    from tests.conftest import new_demo_client
+    c = new_demo_client()
+    first = c.get("/emails?max_results=5").json()
+    target = first[0]["id"]
+    fresh = [dict(id=e["id"], threadId="", subject=e["subject"], sender='Fixed Name <fixed@example.com>',
+                  recipient="", date="", snippet="You're fixed", body="Real email text now")
+             for e in first]
+    monkeypatch.setattr(emails_routes, "get_latest_emails", lambda db, user, max_results=15: fresh)
+    after = {e["id"]: e for e in c.get("/emails?max_results=5&refresh=true").json()}
+    assert after[target]["body"] == "Real email text now"
+    assert after[target]["sender"] == "Fixed Name <fixed@example.com>"
+    assert after[target]["snippet"] == "You're fixed"
+    c.post("/auth/logout")
