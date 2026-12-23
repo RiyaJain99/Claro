@@ -9,6 +9,8 @@ mode), GmailAuthError is raised and the API answers 401 so they sign in again.
 
 import base64
 import re
+import html as html_lib
+from email.utils import parseaddr
 from html.parser import HTMLParser
 import json
 from email.mime.text import MIMEText
@@ -209,11 +211,16 @@ def _decode(data: str) -> str:
 
 
 def parse_email_body(payload: Dict[str, Any]) -> str:
-    """The message's text: its text/plain part, else its HTML part turned into text."""
+    """The message's text: its text/plain part, else its HTML part turned into text.
+
+    Many marketing emails put only a stub like "Please enable HTML" in the plain part,
+    so a short plain part loses to a much longer HTML version."""
     plain, html = _find_bodies(payload)
-    if plain.strip():
+    plain = plain.strip()
+    html_text = html_to_text(html) if html else ""
+    if plain and not (html_text and len(plain) < 200 and len(html_text) > 2 * len(plain)):
         return plain
-    return html_to_text(html) if html else ""
+    return html_text or plain
 
 
 def _find_bodies(payload: Dict[str, Any]) -> tuple:
@@ -233,19 +240,29 @@ def _find_bodies(payload: Dict[str, Any]) -> tuple:
         p_plain, p_html = _find_bodies(part)
         plain = plain or p_plain
         html = html or p_html
-        if plain:
+        if plain and html:
             break
     return plain, html
 
 
+def _clean_sender(value: str) -> str:
+    """'"hirist.com" <info@hirist.com>' -> 'hirist.com <info@hirist.com>' (for display;
+    the address in <> is what replies use)."""
+    name, addr = parseaddr(value or "")
+    name = name.strip().strip('"').strip()
+    if not addr:
+        return value or "Unknown Sender"
+    return f"{name} <{addr}>" if name and name != addr else addr
+
+
 def _parse_message(detail: Dict[str, Any]) -> Dict[str, Any]:
     headers = _header_map(detail)
-    snippet = detail.get("snippet", "")
+    snippet = html_lib.unescape(detail.get("snippet", ""))   # Gmail sends snippets HTML-escaped
     return {
         "id": detail["id"],
         "threadId": detail.get("threadId", ""),
         "subject": headers.get("subject", "No Subject"),
-        "sender": headers.get("from", "Unknown Sender"),
+        "sender": _clean_sender(headers.get("from", "")),
         "recipient": headers.get("to", ""),
         "date": headers.get("date", ""),
         "snippet": snippet,

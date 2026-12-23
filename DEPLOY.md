@@ -66,7 +66,7 @@ Google sign-in doesn't work inside the huggingface.co page, because that page sh
 - **Groq sees email text** (with codes, passwords, card and account numbers removed first). In the Groq console, turn on **Zero Data Retention** under Data Controls so Groq doesn't keep it.
 - **Is the AI working?** Open `https://<your-hf-username>-claro.hf.space/health/ai`. `"ok": true` means the key and model work; otherwise `error` says what's wrong. The Ask Inbox page shows the same message.
 - **Free Spaces sleep** when nobody has visited for a while. The first visit after that takes about a minute.
-- **Your Groq key is used by every visitor.** Claro limits each account to 60 AI calls per 10 minutes and 6 mailbox syncs per hour.
+- **Your Groq key is used by every visitor.** On Groq's free plan that means a shared limit (for `openai/gpt-oss-20b`, about 100 requests a day; see console.groq.com/docs/rate-limits). When it runs out, labels and drafts pause until it resets, and nothing is charged. Claro also limits each account to 60 AI calls per 10 minutes and 6 mailbox syncs per hour.
 - **Memory:** the embedding model plus the reranker need roughly 1 GB of RAM. On a smaller host, set `RERANKER_MODEL=none`.
 
 ## Run it on your laptop

@@ -114,3 +114,23 @@ def test_multipart_prefers_plain_and_skips_attachments():
     html_only = {"mimeType": "multipart/alternative", "parts": [
         {"mimeType": "text/html", "body": {"data": _b64("<p>Only&nbsp;HTML &amp; more</p>")}}]}
     assert parse_email_body(html_only) == "Only HTML & more"
+
+
+def test_html_wins_over_a_placeholder_plain_part():
+    from app.gmail_service import parse_email_body
+    payload = {"mimeType": "multipart/alternative", "parts": [
+        {"mimeType": "text/plain", "body": {"data": _b64("Please Enable HTML")}},
+        {"mimeType": "text/html", "body": {"data": _b64(
+            "<p>Hello Riya,</p><p>Below are 12 IT jobs matching your profile: Data Scientist at Acme, "
+            "ML Engineer at Globex, Backend Developer at Initech.</p>")}},
+    ]}
+    text = parse_email_body(payload)
+    assert "Data Scientist at Acme" in text and "Please Enable HTML" not in text
+
+
+def test_snippet_and_sender_are_cleaned():
+    from app.gmail_service import _parse_message
+    msg = _parse_message({"id": "m1", "snippet": "You&#39;re one click away &amp; more",
+                          "payload": {"headers": [{"name": "From", "value": '"hirist.com" <info@hirist.com>'}]}})
+    assert msg["snippet"] == "You're one click away & more"
+    assert msg["sender"] == "hirist.com <info@hirist.com>"
